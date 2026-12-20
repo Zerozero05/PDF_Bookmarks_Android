@@ -34,6 +34,10 @@ public final class StartupSmoke extends Instrumentation {
             Workflow142Runner.run(this,requested);return;
         }
         if (readOnly141) { Import141Smoke.verify(this); return; }
+        if (requested.containsKey("review150") || requested.containsKey("grant150")) {
+            verify150();
+            return;
+        }
         Activity current = null;
         Throwable failure = null;
         int appearanceChecks = 0;
@@ -110,6 +114,38 @@ public final class StartupSmoke extends Instrumentation {
             result.putString("stream", "\nFAIL: StartupSmoke\n" + trace + "\n");
         }
         finish(failure == null ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+    }
+
+    private void verify150() {
+        Bundle result = new Bundle();
+        Activity current = null;
+        int code = Activity.RESULT_CANCELED;
+        try {
+            boolean grants = "true".equals(requested.getString("grant150"));
+            String expected = grants ? "cn.local.pdfbookmarks" : "cn.local.pdfbookmarks.testhost";
+            if (!expected.equals(getTargetContext().getPackageName())) throw new AssertionError("Unexpected test target");
+            current = startActivitySync(new Intent(Intent.ACTION_MAIN).setClass(getTargetContext(), MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitForIdleSync();
+            assertReady(current);
+            if (grants) {
+                String report = GrantPickerSmoke.verify(this, current, false);
+                if (report.contains("SKIP")) throw new AssertionError("Cannot verify gestures without existing roots");
+                result.putString("grantPicker", report);
+            } else {
+                result.putString("save150", Share142Smoke.replace150(this, current));
+            }
+            code = Activity.RESULT_OK;
+        } catch (Throwable error) {
+            result.putString("failure", Log.getStackTraceString(error));
+        } finally {
+            if (current != null) {
+                Activity opened = current;
+                runOnMainSync(opened::finish);
+                waitForIdleSync();
+            }
+        }
+        finish(code, result);
     }
 
     private void assertReady(Activity activity) throws Throwable {

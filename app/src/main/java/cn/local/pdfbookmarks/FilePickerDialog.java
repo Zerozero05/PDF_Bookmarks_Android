@@ -60,7 +60,8 @@ final class FilePickerDialog extends Dialog {
     private final Button up;
     private final Button choose,all,remove,tools,authorize,systemSource;
     private final TextView selectedCount;
-    private final LinearLayout management,selectionBar;
+    private final LinearLayout management,selectionBar,sourceActions;
+    private final TextView hint;
     private final BaseAdapter adapter;
     private SwipeGrantRow openSwipe;
     private AlertDialog childDialog;
@@ -95,14 +96,22 @@ final class FilePickerDialog extends Dialog {
         TextView heading=text(getContext().getString(pdf?R.string.picker_pdf_title:R.string.picker_json_title),21);heading.setTypeface(null,Typeface.BOLD);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         Button cancel=action(getContext().getString(R.string.picker_cancel),this::cancel);header.addView(cancel);shell.addView(header);
-        location=text(getContext().getString(R.string.picker_granted_locations),15);location.setPadding(0,space(14),0,space(8));shell.addView(location);
-        up=action(getContext().getString(R.string.picker_up),()->{if(state.up())load();});shell.addView(up);
+        LinearLayout breadcrumb=new LinearLayout(getContext());
+        breadcrumb.setGravity(Gravity.CENTER_VERTICAL);
+        location=text(getContext().getString(R.string.picker_granted_locations),15);
+        location.setPadding(0,space(8),space(6),space(8));
+        location.setMaxLines(2);location.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        breadcrumb.addView(location,new LinearLayout.LayoutParams(0,-2,1));
+        up=action(getContext().getString(R.string.picker_up),()->{if(state.up())load();});
+        breadcrumb.addView(up);shell.addView(breadcrumb);
         management=column();
         LinearLayout managementHeader=new LinearLayout(getContext());managementHeader.setGravity(Gravity.CENTER_VERTICAL);
         choose=action(getContext().getString(R.string.grant_select),()->setSelectionMode(!selection.isSelectionMode()));
         managementHeader.addView(choose,new LinearLayout.LayoutParams(0,-2,1));
         tools=action(getContext().getString(R.string.grant_tools),this::showListTools);
-        managementHeader.addView(tools,new LinearLayout.LayoutParams(0,-2,1));management.addView(managementHeader);
+        LinearLayout.LayoutParams toolsParams=new LinearLayout.LayoutParams(0,-2,1);
+        toolsParams.leftMargin=space(8);
+        managementHeader.addView(tools,toolsParams);management.addView(managementHeader);
         selectionBar=column();LinearLayout selectionHeader=new LinearLayout(getContext());selectionHeader.setGravity(Gravity.CENTER_VERTICAL);
         all=action(getContext().getString(R.string.grant_select_all),()->{
             if(selection.selectedSnapshot().size()==selection.currentSnapshot().size())selection.clearSelection();else selection.selectAll();
@@ -152,10 +161,11 @@ final class FilePickerDialog extends Dialog {
             else{state.select(entry);dismiss();selected.accept(Uri.parse(entry.uri));}
         });
         shell.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-        TextView hint=text(getContext().getString(R.string.picker_scope_hint),13);hint.setTextColor(appearance.secondaryText);
-        hint.setPadding(0,space(12),0,space(6));shell.addView(hint);
-        authorize=action(getContext().getString(R.string.picker_authorize_folder),()->{if(!revoking){dismiss();authorizeFolder.run();}});shell.addView(authorize);
-        systemSource=action(getContext().getString(pdf?R.string.picker_more_sources:R.string.picker_download_sources),()->{if(!revoking){dismiss();systemPicker.run();}});shell.addView(systemSource);
+        hint=text(getContext().getString(R.string.picker_scope_hint),13);hint.setTextColor(appearance.secondaryText);
+        hint.setPadding(0,space(8),0,space(6));shell.addView(hint);
+        sourceActions=new LinearLayout(getContext());shell.addView(sourceActions);
+        authorize=action(getContext().getString(R.string.picker_authorize_folder),()->{if(!revoking){dismiss();authorizeFolder.run();}});sourceActions.addView(authorize);
+        systemSource=action(getContext().getString(pdf?R.string.picker_more_sources:R.string.picker_download_sources),()->{if(!revoking){dismiss();systemPicker.run();}});sourceActions.addView(systemSource);
         setContentView(shell);setCancelable(true);setCanceledOnTouchOutside(true);
         setOnCancelListener(dialog->cancelled.run());
         setOnDismissListener(dialog->{
@@ -177,6 +187,14 @@ final class FilePickerDialog extends Dialog {
         int width=decor.getWidth()>0?decor.getWidth():metrics.widthPixels;
         int height=decor.getHeight()>0?decor.getHeight():metrics.heightPixels;
         window.setLayout(Math.max(1,Math.min(dp(840),width-dp(24))),Math.max(1,Math.min(height-dp(16),Math.max(dp(280),(int)(height*.9f)))));
+        float scale=activity.getResources().getConfiguration().fontScale*appearance.textSp(1);
+        boolean wide=width>=dp(Math.round(540*Math.max(1f,scale)));
+        sourceActions.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        authorize.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,-2,wide?1:0));
+        LinearLayout.LayoutParams systemParams=new LinearLayout.LayoutParams(wide?0:-1,-2,wide?1:0);
+        if(wide)systemParams.leftMargin=space(8);else systemParams.topMargin=space(6);
+        systemSource.setLayoutParams(systemParams);
+        hint.setVisibility(height<dp(580)?View.GONE:View.VISIBLE);
         window.setBackgroundDrawable(new ColorDrawable(appearance.page));
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
@@ -274,6 +292,8 @@ final class FilePickerDialog extends Dialog {
     private void updateManagement(){
         boolean root=state.location()==null,hasEntries=!state.entries().isEmpty();
         management.setVisibility(root?View.VISIBLE:View.GONE);
+        choose.setVisibility(hasEntries?View.VISIBLE:View.GONE);
+        sourceActions.setVisibility(selection.isSelectionMode()?View.GONE:View.VISIBLE);
         choose.setText(getContext().getString(selection.isSelectionMode()?R.string.grant_exit_selection:R.string.grant_select));
         choose.setEnabled(!revoking&&hasEntries);tools.setEnabled(!revoking);
         authorize.setEnabled(!revoking);systemSource.setEnabled(!revoking);

@@ -157,7 +157,7 @@ public final class Workflow140Smoke {
         }
         rethrow(failure);
         return "PASS: precise missing-input guidance and clickable diagnostics-only reports; both save-cancel routes stay awaiting user; context options and "
-                + "catalog mode retention; pending primary/result actions locate without recovery; saved name/URI and one open action; "
+                + "catalog mode retention; single pending action locates without recovery; saved name/URI and one open action; "
                 + "persistent failure reasons, save-options continuation, catalog-only retry confirmation and explicit keep-JSON completion; "
                 + "replacement draft capture uses the final PDF identity and preserves adjusted targets without draft I/O; "
                 + "More > Appearance/updates/help reachable; no update check/download/install requested; "
@@ -193,7 +193,7 @@ public final class Workflow140Smoke {
                 set(activity, "readyVerified", false); set(activity, "deleteOnExport", false);
                 ((CheckBox) field(activity, "deleteJson")).setChecked(false);
                 ((CheckBox) field(activity, "syncEnjoy")).setChecked(false);
-                ((CheckBox) field(activity, "overwrite")).setChecked(false);
+                ((CompoundButton) field(activity, "saveCopy")).setChecked(true);
                 ((CheckBox) field(activity, "confirmed")).setChecked(true);
                 invoke(activity, "updateButtons");
             });
@@ -212,7 +212,7 @@ public final class Workflow140Smoke {
 
             writeBytes(pipeline.json, Pipeline.JSON.getBytes(StandardCharsets.UTF_8));
             onMain(instrumentation, () -> {
-                ((CheckBox) field(activity, "overwrite")).setChecked(true);
+                ((CompoundButton) field(activity, "overwrite")).setChecked(true);
                 ((CheckBox) field(activity, "confirmed")).setChecked(true);
                 invoke(activity, "generateOutput");
             });
@@ -228,7 +228,7 @@ public final class Workflow140Smoke {
 
             pipeline.alertClose = "返回";
             onMain(instrumentation, () -> {
-                ((CheckBox) field(activity, "overwrite")).setChecked(false);
+                ((CompoundButton) field(activity, "saveCopy")).setChecked(true);
                 ((CheckBox) field(activity, "deleteJson")).setChecked(false);
                 ((CheckBox) field(activity, "confirmed")).setChecked(true);
                 invoke(activity, "generateOutput");
@@ -250,8 +250,16 @@ public final class Workflow140Smoke {
 
             Uri output = Uri.fromFile(pipeline.output);
             pipeline.alertClose = "知道了";
-            onMain(instrumentation, () -> invoke(activity, "onActivityResult",
-                    new Class<?>[]{int.class, int.class, Intent.class}, SAVE_PDF, Activity.RESULT_OK, new Intent().setData(output)));
+            onMain(instrumentation, () -> {
+                int old = PickerRequest.code(8,SAVE_PDF), current = PickerRequest.code(9,SAVE_PDF);
+                set(activity, "systemPickerRequest", current);
+                invoke(activity, "onActivityResult", new Class<?>[]{int.class, int.class, Intent.class},
+                        old, Activity.RESULT_OK, new Intent().setData(output));
+                require((Integer) field(activity, "systemPickerRequest") == current && !(Boolean) field(activity, "busy")
+                                && !pipeline.output.exists(), "Cancelled picker result reached the active save");
+                invoke(activity, "onActivityResult", new Class<?>[]{int.class, int.class, Intent.class},
+                        current, Activity.RESULT_OK, new Intent().setData(output));
+            });
             awaitPipelinePhase(instrumentation, fixture, TaskOutcome.Status.SUCCESS, TaskOutcome.Status.SUCCESS);
             drainActivityQueues(instrumentation, activity);
             pipeline.alertClose = null;
@@ -483,7 +491,8 @@ public final class Workflow140Smoke {
 
     private static void verifyOptions(Fixture fixture) throws Exception {
         Activity activity = fixture.activity;
-        CheckBox overwrite = (CheckBox) field(activity, "overwrite"), sync = (CheckBox) field(activity, "syncEnjoy");
+        CompoundButton overwrite = (CompoundButton) field(activity, "overwrite"), copy = (CompoundButton) field(activity, "saveCopy");
+        CheckBox sync = (CheckBox) field(activity, "syncEnjoy");
         RadioGroup mode = (RadioGroup) field(activity, "catalogMode");
         int replaceMode = ((View) field(activity, "replaceCatalog")).getId();
         set(activity, "readyVerified", false); set(activity, "pdfUri", fixture.pdf);
@@ -498,13 +507,25 @@ public final class Workflow140Smoke {
                 "A recognized synthetic Enjoy path did not expose its context options");
         require(((View) field(activity, "catalogChoices")).getVisibility() == View.VISIBLE, "Catalog mode was hidden for applicable sync");
         for (boolean value : new boolean[]{false, true}) {
-            overwrite.setChecked(value); sync.setChecked(value); invoke(activity, "updateButtons");
+            (value ? overwrite : copy).setChecked(true); sync.setChecked(value); invoke(activity, "updateButtons");
+            require(overwrite.isChecked() == value && copy.isChecked() != value, "Save modes are not exclusive");
             require(mode.getCheckedRadioButtonId() == replaceMode, "Changing save/sync switches reset the catalog mode");
             require(((View) field(activity, "catalogChoices")).getVisibility() == View.VISIBLE,
                     "Matching existing bookmarks lost the independent sync mode");
         }
+        invoke(activity, "showScreen", new Class<?>[]{int.class}, WorkspaceFlow.SAVE);
+        CheckBox bookmarks = (CheckBox) field(activity, "replace");
+        bookmarks.setChecked(true);
+        ((CheckBox) field(activity, "confirmed")).setChecked(true);
+        require(activity.getString(R.string.ui_primary_replace).equals(text(activity, "generate")),
+                "An explicit PDF replacement was silently converted to a catalog-only update");
+        bookmarks.setChecked(false);
+        require(!((CheckBox) field(activity, "confirmed")).isChecked(),
+                "Changing the bookmark write policy must require renewed review");
         ((CheckBox) field(activity, "confirmed")).setChecked(true); invoke(activity, "updateButtons");
         require("仅同步享做目录".equals(text(activity, "generate")), "Same-bookmark context lost the direct sync primary action");
+        require(((View) field(activity, "syncCatalog")).getVisibility() == View.GONE,
+                "A second sync control duplicated the primary action");
     }
 
     private static void verifyPending(Fixture fixture) throws Exception {
@@ -517,7 +538,10 @@ public final class Workflow140Smoke {
         require(primary.isEnabled() && "处理未完成任务".contentEquals(primary.getText()),
                 "Pending work could not be reached without a complete input pair");
         require(primary.performClick(), "Pending primary action did not respond");
-        require(action(activity, "处理未完成任务").performClick(), "Pending result continuation did not respond");
+        require(!action(activity, "处理未完成任务").isShown()
+                        && visibleButtons(activity.findViewById(android.R.id.content), "处理未完成任务") == 1,
+                "Recovery must have a single visible continuation");
+        require(((View) field(activity, "recoverCatalog")).isShown(), "Primary did not locate the pending recovery");
         require(!(Boolean) field(activity, "busy") && field(activity, "readJob") == null,
                 "Pending navigation started recovery or reading automatically");
     }
@@ -531,14 +555,23 @@ public final class Workflow140Smoke {
         ((CheckBox) field(activity, "confirmed")).setChecked(false);
         invoke(activity, "renderOutcome"); invoke(activity, "updateButtons");
         TextView file = (TextView) field(activity, "resultFile");
-        require(file.getVisibility() == View.VISIBLE && file.getText().toString().startsWith("已保存：workflow-140-saved.pdf")
-                        && file.getText().toString().contains(fixture.saved.toString()),
+        require(file.getVisibility() == View.VISIBLE && "已保存：workflow-140-saved.pdf".contentEquals(file.getText())
+                        && file.isEnabled() && file.performClick(), "Saved name missing or location inaccessible");
+        AlertDialog location = (AlertDialog) field(activity, "workflowDialog");
+        require(location != null && location.isShowing() && contains(location.getWindow().getDecorView(), "workflow-140-saved.pdf")
+                        && contains(location.getWindow().getDecorView(), fixture.saved.toString()),
                 "Saved result omitted its actual basename or provider URI");
+        location.dismiss();
         String suppliedName = "workflow-140-provider-name.pdf";
         set(activity, "exportedName", suppliedName); invoke(activity, "updateButtons");
         String cached = file.getText().toString();
-        require(cached.startsWith("已保存：" + suppliedName) && cached.contains(fixture.saved.toString()),
+        require(cached.equals("已保存：" + suppliedName) && file.performClick(),
                 "Saved result ignored the cached provider name in favor of its URI basename");
+        location = (AlertDialog) field(activity, "workflowDialog");
+        require(location != null && location.isShowing() && contains(location.getWindow().getDecorView(), suppliedName)
+                        && contains(location.getWindow().getDecorView(), fixture.saved.toString()),
+                "Provider display name or verified URI missing from saved file details");
+        location.dismiss();
         invoke(activity, "updateButtons");
         require(cached.contentEquals(file.getText()) && suppliedName.equals(field(activity, "exportedName")),
                 "Refreshing controls replaced the cached saved-file identity");
@@ -546,6 +579,16 @@ public final class Workflow140Smoke {
         String label = activity.getString(R.string.ui_primary_open);
         require(label.equals(text(activity, "generate")) && visibleButtons(activity.findViewById(android.R.id.content), label) == 1,
                 "Saved PDF does not have exactly one visible primary open action");
+        set(activity, "readyVerified", true);
+        set(activity, "sourceNeedsReload", true);
+        invoke(activity, "updateButtons");
+        require(((View) field(activity, "optionsPanel")).getVisibility() == View.GONE
+                        && ((View) field(activity, "readAgain")).getVisibility() == View.GONE
+                        && ((View) field(activity, "regenerate")).getVisibility() == View.GONE
+                        && ((View) field(activity, "export")).getVisibility() == View.VISIBLE
+                        && text(activity, "export").contains("副本"), "Finished replacement exposed a stale write");
+        set(activity, "readyVerified", false);
+        set(activity, "sourceNeedsReload", false);
     }
 
     private static void verifyFailedActions(Fixture fixture) throws Exception {
@@ -620,10 +663,17 @@ public final class Workflow140Smoke {
     private static void verifyGenerationFailure(Fixture fixture) throws Exception {
         Activity activity = fixture.activity;
         set(activity, "exportedUri", null);
+        ((CheckBox) field(activity, "replace")).setChecked(true);
+        ((CheckBox) field(activity, "confirmed")).setChecked(false);
         fixture.outcome.begin("合成生成失败"); fixture.outcome.set(TaskOutcome.Part.PDF, TaskOutcome.Status.FAILED, "合成输入错误");
         fixture.outcome.set(TaskOutcome.Part.SAVE, TaskOutcome.Status.SKIPPED, "未运行保存");
         invoke(activity, "renderOutcome"); invoke(activity, "updateButtons");
-        require(action(activity, "返回目录核对").performClick(), "Generation failure did not offer return to review");
+        Button primary = (Button) field(activity, "generate");
+        require(!action(activity, "返回目录核对").isShown()
+                        && primary.isShown() && primary.isEnabled()
+                        && activity.getString(R.string.ui_primary_review).contentEquals(primary.getText())
+                        && primary.performClick() && ((View) field(activity, "reviewCard")).isShown(),
+                "Generation failure must offer a single visible way back to review");
         require(!(Boolean) field(activity, "busy") && field(activity, "readJob") == null,
                 "Returning from failure started a document operation");
     }
@@ -727,7 +777,8 @@ public final class Workflow140Smoke {
                     "outcome", "review", "enjoy", "readyVerified", "busy", "systemPickerRequest", "pendingPathRequest",
                     "pendingPath", "catalogRetry", "sourceNeedsReload", "sourceFile", "readyFile", "draftStore",
                     "savedDraft", "restoreDraft", "draftError", "draftSave", "draftRevision", "storedDraftRevision",
-                    "draftCompleted", "restoringDraft", "deleteOnExport", "previewGeneration"}) fields.put(name, field(activity, name));
+                    "draftCompleted", "restoringDraft", "deleteOnExport", "previewGeneration",
+                    "screen", "shownResult", "shownDiagnostics", "reviewNotice", "resultNotice", "pickerSequence"}) fields.put(name, field(activity, name));
             captureViews(activity.findViewById(android.R.id.content), (View) field(activity, "utilityPanel"), views);
             focus = activity.getCurrentFocus(); ScrollView scroll = (ScrollView) field(activity, "mainScroll");
             scrollX = scroll.getScrollX(); scrollY = scroll.getScrollY(); captured = true;

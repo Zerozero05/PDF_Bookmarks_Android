@@ -91,6 +91,7 @@ public final class ReviewWorkspaceSmoke {
                 require(((View) field(review, "pageContext")).getVisibility() == View.GONE,
                         "Matching preview displayed a mismatch hint");
                 invoke(field(review, "pageControls"), "navigate", new Class<?>[]{int.class}, 22);
+                require(field(review, "bitmap") == null, "Loading a different page left the old preview visible");
                 TextView context = (TextView) field(review, "pageContext");
                 String expected = activity.getString(R.string.review_browsing_other_page, 22, 21);
                 require(context.getVisibility() == View.VISIBLE && expected.contentEquals(context.getText()),
@@ -99,7 +100,11 @@ public final class ReviewWorkspaceSmoke {
                 require(context.getVisibility() == View.VISIBLE && expected.contentEquals(context.getText()),
                         "Preview failure discarded the browse/target distinction");
                 fixture.showPage(22, activity.getString(R.string.review_manual_preview));
+                int priorRequests = fixture.requests;
                 invoke(review, "showFullscreen");
+                require(fixture.requests == priorRequests + 1 && fixture.lastPage == 22
+                                && field(review, "bitmap") == fixture.bitmap,
+                        "Higher-resolution request lost the displayed page");
                 TextView full = (TextView) field(review, "fullContext");
                 require(full != null && full.getVisibility() == View.VISIBLE && expected.contentEquals(full.getText()),
                         "Fullscreen omitted the browse/target distinction");

@@ -70,6 +70,7 @@ public final class ReviewWorkspace extends LinearLayout {
     private final ZoomImageView image;
     private final PageControls pageControls;
     private boolean busy, internalQuery, windowConfigured;
+    private boolean mappingEnabled = true;
     private int pageCount, currentPage, refreshGeneration, windowWidth, windowHeight;
     private String currentTitle = "";
     private Bitmap bitmap;
@@ -132,8 +133,8 @@ public final class ReviewWorkspace extends LinearLayout {
         more.setMinWidth(0);
         pad(clearSearch, 4, 8, 4, 8);
         pad(more, 4, 8, 4, 8);
-        searchBar.addView(clearSearch, new LayoutParams(dp(48), -2));
-        searchBar.addView(more, new LayoutParams(dp(48), -2));
+        addControl(searchBar, clearSearch, new LayoutParams(dp(48), -2));
+        addControl(searchBar, more, new LayoutParams(dp(48), -2));
         directoryPane.addView(searchBar);
         counts = label(activity, R.string.review_empty, 13);
         pad(counts, 8, 4, 8, 6);
@@ -160,56 +161,8 @@ public final class ReviewWorkspace extends LinearLayout {
             @Override public long getItemId(int position) { return displayed.get(position).sourceIndex; }
             @Override public boolean hasStableIds() { return true; }
             @Override public View getView(int position, View recycled, ViewGroup parent) {
-                LinearLayout item;
-                if (recycled instanceof LinearLayout) item = (LinearLayout) recycled;
-                else {
-                    item = row(activity);
-                    Button fold = button(activity, R.string.review_expand, () -> { });
-                    fold.setFocusable(false);
-                    fold.setMinWidth(0);
-                    item.addView(fold, new LayoutParams(dp(48), -1));
-                    TextView title = label(activity, R.string.review_title_column, 15);
-                    title.setMaxLines(2);
-                    title.setEllipsize(TextUtils.TruncateAt.END);
-                    item.addView(title, new LayoutParams(0, -2, 1));
-                    TextView target = label(activity, R.string.review_page_column, 15);
-                    target.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-                    item.addView(target, new LayoutParams(dp(72), -1));
-                }
-                DirectoryViewModel.VisibleRow visible = displayed.get(position);
-                Button fold = (Button) item.getChildAt(0);
-                appearance.styleButton(fold, false);
-                fold.setPadding(dp(4), dp(6), dp(4), dp(6));
-                fold.setBackground(new RippleDrawable(ColorStateList.valueOf(
-                        (appearance.accent & 0x00ffffff) | 0x29000000), null, new ColorDrawable(-1)));
-                fold.setText(visible.expanded ? R.string.review_collapse : R.string.review_expand);
-                fold.setContentDescription(getString(visible.expanded
-                        ? R.string.review_collapse_title : R.string.review_expand_title, visible.row.title));
-                fold.setVisibility(visible.hasChildren && !directory.isSearching() ? VISIBLE : INVISIBLE);
-                fold.setEnabled(!busy);
-                fold.setOnClickListener(v -> {
-                    if (!busy && directory != null && directory.toggle(visible.sourceIndex)) {
-                        refreshRows(false);
-                        notifyStateChanged();
-                    }
-                });
-                TextView title = (TextView) item.getChildAt(1);
-                appearance.styleText(title, 15);
-                title.setText(visible.row.title);
-                title.setTextColor(visible.matched ? appearance.accent : appearance.text);
-                title.setPadding(dp(appearance.spacingDp(Math.min(visible.row.level - 1, 8) * 8)),
-                        dp(appearance.spacingDp(8)), dp(appearance.spacingDp(6)), dp(appearance.spacingDp(8)));
-                TextView target = (TextView) item.getChildAt(2);
-                appearance.styleText(target, 15);
-                target.setText(getString(R.string.review_number, visible.row.pdfPage));
-                pad(target, 4, 8, 8, 8);
-                target.setContentDescription(getString(R.string.review_actual_page, visible.row.pdfPage));
-                item.setMinimumHeight(dp(56));
-                item.setBackgroundColor(visible.selected ? appearance.selectedRow : appearance.surface);
-                item.setContentDescription(getString(R.string.review_row_description, visible.row.title,
-                        visible.row.level, visible.row.pdfPage));
-                item.setOnClickListener(v -> selectRow(visible.sourceIndex));
-                item.setOnLongClickListener(v -> showRowDetails(visible.sourceIndex));
+                DirectoryCell item = recycled instanceof DirectoryCell ? (DirectoryCell) recycled : new DirectoryCell();
+                item.bind(displayed.get(position));
                 return item;
             }
         };
@@ -240,7 +193,7 @@ public final class ReviewWorkspace extends LinearLayout {
         pad(pageLabel, 8, 6, 8, 6);
         pagePane.addView(pageLabel);
         pageContext = label(activity, R.string.review_preview_hint, 13);
-        pad(pageContext, 8, 0, 8, 4);
+        configureReturnToTarget(pageContext);
         pageContext.setVisibility(GONE);
         pagePane.addView(pageContext);
         image = new ZoomImageView(activity);
@@ -254,8 +207,10 @@ public final class ReviewWorkspace extends LinearLayout {
         zoomIn.setContentDescription(getString(R.string.preview_zoom_in));
         for (Button control : new Button[]{zoomOut, zoomIn, zoomFit, fullscreen}) {
             control.setMinWidth(0);
-            zoomBar.addView(control, new LayoutParams(0, -2, 1));
+            pad(control, 3, 8, 3, 8);
+            addControl(zoomBar, control, new LayoutParams(0, -2, 1));
         }
+        pad(zoomBar, 0, 4, 0, 6);
         pagePane.addView(zoomBar);
         pagePane.addView(image, new LayoutParams(-1, 0, 1));
         pageControls = new PageControls(activity);
@@ -267,7 +222,7 @@ public final class ReviewWorkspace extends LinearLayout {
         search.addTextChangedListener(watcher(() -> {
             if (internalQuery || directory == null) return;
             directory.setQuery(search.getText().toString());
-            refreshRows(false);
+            refreshRows(false, true);
             notifyStateChanged();
         }));
         search.setOnEditorActionListener((view, action, event) -> {
@@ -290,11 +245,92 @@ public final class ReviewWorkspace extends LinearLayout {
         updateControls();
     }
 
+    /** ListView recycles a small set of cells. Selection only repaints the two affected cells. */
+    private final class DirectoryCell extends LinearLayout {
+        private final Button fold;
+        private final TextView title, target;
+        private UiAppearance styled;
+        private int source;
+        private boolean matched;
+
+        DirectoryCell() {
+            super(ReviewWorkspace.this.activity);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(52));
+            fold = new Button(getContext());
+            fold.setFocusable(false);
+            fold.setMinWidth(0);
+            fold.setOnClickListener(v -> {
+                if (!busy && directory != null && directory.toggle(source)) {
+                    refreshRows(false);
+                    notifyStateChanged();
+                }
+            });
+            addView(fold, new LayoutParams(dp(48), -1));
+            title = label(getContext(), R.string.review_title_column, 15);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            addView(title, new LayoutParams(0, -2, 1));
+            target = label(getContext(), R.string.review_page_column, 15);
+            target.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            addView(target, new LayoutParams(dp(68), -1));
+            setOnClickListener(v -> selectRow(source));
+            setOnLongClickListener(v -> showRowDetails(source));
+        }
+
+        void bind(DirectoryViewModel.VisibleRow visible) {
+            if (styled != appearance) {
+                styled = appearance;
+                appearance.styleButton(fold, false);
+                fold.setPadding(dp(4), dp(6), dp(4), dp(6));
+                ColorStateList ripple = ColorStateList.valueOf((appearance.accent & 0x00ffffff) | 0x29000000);
+                fold.setBackground(new RippleDrawable(ripple, null, new ColorDrawable(-1)));
+                setForeground(new RippleDrawable(ripple, null, new ColorDrawable(-1)));
+                appearance.styleText(title, 15);
+                appearance.styleText(target, 15);
+                pad(target, 4, 8, 12, 8);
+            }
+            source = visible.sourceIndex;
+            matched = visible.matched;
+            boolean expandable = visible.hasChildren && !directory.isSearching();
+            fold.setVisibility(expandable ? VISIBLE : INVISIBLE);
+            if (expandable) {
+                fold.setEnabled(!busy);
+                fold.setText(visible.expanded ? R.string.review_collapse : R.string.review_expand);
+                fold.setContentDescription(getString(visible.expanded
+                        ? R.string.review_collapse_title : R.string.review_expand_title, visible.row.title));
+            }
+            title.setText(visible.row.title);
+            title.setTypeface(visible.row.level == 1 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            title.setPadding(dp(appearance.spacingDp(Math.min(visible.row.level - 1, 8) * 9)),
+                    dp(appearance.spacingDp(8)), dp(appearance.spacingDp(6)), dp(appearance.spacingDp(8)));
+            target.setText(getString(R.string.review_number, visible.row.pdfPage));
+            target.setContentDescription(getString(R.string.review_actual_page, visible.row.pdfPage));
+            setContentDescription(getString(R.string.review_row_description, visible.row.title,
+                    visible.row.level, visible.row.pdfPage));
+            highlight(visible.selected);
+        }
+
+        void highlight(boolean selected) {
+            setSelected(selected);
+            setActivated(selected);
+            setBackgroundColor(selected ? appearance.selectedRow : appearance.surface);
+            title.setTextColor(matched || selected ? appearance.accent : appearance.text);
+            target.setTextColor(selected ? appearance.accent : appearance.secondaryText);
+            target.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
     public void setDocument(TocParser.Parsed parsed, int actualPageCount) {
         if (parsed == null) { clearDocument(); return; }
+        useDocument(new PageAdjustments(parsed.rows, actualPageCount), actualPageCount);
+    }
+
+    void useDocument(PageAdjustments pages, int actualPageCount) {
         dismissDocumentDialogs();
-        adjustments = new PageAdjustments(parsed.rows, actualPageCount);
-        directory = new DirectoryViewModel(parsed.rows);
+        adjustments = pages;
+        directory = new DirectoryViewModel(pages.rows());
         pageCount = actualPageCount;
         currentPage = 0;
         currentTitle = "";
@@ -324,11 +360,15 @@ public final class ReviewWorkspace extends LinearLayout {
 
     public void setOnStateChangedListener(Runnable listener) { onStateChanged = listener; }
 
-    public State snapshotState() {
+    public State snapshotState() { return snapshotState(true); }
+
+    State draftPosition() { return snapshotState(false); }
+
+    private State snapshotState(boolean includeTargets) {
         int[] collapsed = directory == null ? new int[0] : directory.collapsedSourceIndices().stream()
                 .mapToInt(Integer::intValue).sorted().toArray();
         List<TocParser.Row> applied = rows();
-        int[] targets = new int[applied.size()];
+        int[] targets = new int[includeTargets ? applied.size() : 0];
         for (int i = 0; i < targets.length; i++) targets[i] = applied.get(i).pdfPage;
         View first = displayed.isEmpty() ? null : list.getChildAt(0);
         int firstPosition = Math.max(0, Math.min(list.getFirstVisiblePosition(), displayed.size() - 1));
@@ -377,6 +417,7 @@ public final class ReviewWorkspace extends LinearLayout {
                     list.setSelectionFromTop(first, state.listTopOffset);
                 } finally { restoringState = false; }
             });
+            if (currentPage != state.previewPage) clearBitmap();
             currentPage = state.previewPage;
             currentTitle = state.previewTitle;
             if (targetsChanged) onRowsApplied.run();
@@ -421,7 +462,10 @@ public final class ReviewWorkspace extends LinearLayout {
         if (!restoringState && directory != null && onStateChanged != null) onStateChanged.run();
     }
 
+    void setMappingEnabled(boolean enabled) { mappingEnabled = enabled; }
+
     public void setBusy(boolean value) {
+        if (busy == value) return;
         busy = value;
         if (value && openMenu != null) openMenu.dismiss();
         panes.setEnabled(!value);
@@ -449,7 +493,7 @@ public final class ReviewWorkspace extends LinearLayout {
         counts.setTextColor(value.secondaryText);
         empty.setTextColor(value.secondaryText);
         pageLabel.setTextColor(value.secondaryText);
-        pageContext.setTextColor(value.secondaryText);
+        pageContext.setTextColor(value.accent);
         panes.setDividerColor(value.accent);
         list.setDivider(new ColorDrawable(value.outline));
         list.setDividerHeight(dp(1));
@@ -457,7 +501,7 @@ public final class ReviewWorkspace extends LinearLayout {
         if (fullShell != null) {
             fullShell.setBackgroundColor(value.page);
             styleTree(fullShell);
-            if (fullContext != null) fullContext.setTextColor(value.secondaryText);
+            if (fullContext != null) fullContext.setTextColor(value.accent);
             if (fullImage != null) fullImage.setBackgroundColor(value.surfaceVariant);
             if (fullDialog != null && fullDialog.getWindow() != null) {
                 fullDialog.getWindow().setBackgroundDrawable(new ColorDrawable(value.page));
@@ -485,7 +529,7 @@ public final class ReviewWorkspace extends LinearLayout {
         }
         // The surrounding page can scroll on a short window; each pane still retains its controls.
         // Taller windows give review a stable share of the actual viewport instead of a fixed cap.
-        int minimumHeight = wide ? Math.max(directoryHeight, pageHeight) : directoryHeight + pageHeight + 48;
+        minimumHeight = wide ? Math.max(directoryHeight, pageHeight) : directoryHeight + pageHeight + 48;
         int height = Math.max(minimumHeight, Math.round(windowHeight * .72f));
         ViewGroup.LayoutParams params = panes.getLayoutParams();
         if (params.height != dp(height)) {
@@ -496,6 +540,16 @@ public final class ReviewWorkspace extends LinearLayout {
         if (fullPageControls != null) fullPageControls.updateLayout(textScale);
         if (adjustmentDialog != null) adjustmentDialog.updateSegmentViewport();
         refreshRows(false);
+    }
+
+    private int minimumHeight;
+
+    void fitAvailableHeight(int availablePixels) {
+        ViewGroup.LayoutParams params = panes.getLayoutParams();
+        int height = Math.max(dp(minimumHeight), availablePixels);
+        if (params.height == height) return;
+        params.height = height;
+        panes.setLayoutParams(params);
     }
 
     public void persistUi() {
@@ -509,7 +563,16 @@ public final class ReviewWorkspace extends LinearLayout {
                 || (adjustmentDialog != null && showing(adjustmentDialog.dialog));
     }
 
+    boolean fullscreenVisible() { return showing(fullDialog); }
+
+    void resumePage() {
+        if (currentPage > 0 && bitmap == null) requestPage.accept(currentPage, currentTitle);
+    }
+
     public void showLoading(int page, String title) {
+        // Opening fullscreen requests more pixels for the same page. Keep the verified
+        // preview visible until the replacement arrives. Never keep it across page changes.
+        if (page == currentPage && bitmap != null && fullscreenVisible()) return;
         clearBitmap();
         currentPage = page;
         currentTitle = title == null ? "" : title;
@@ -522,11 +585,12 @@ public final class ReviewWorkspace extends LinearLayout {
 
     /** The caller owns bitmap lifetime; references are cleared before it may recycle. */
     public void showBitmap(Bitmap value, int page, String title) {
+        boolean samePage = bitmap != null && currentPage == page;
         bitmap = value;
         currentPage = page;
         currentTitle = title == null ? "" : title;
-        image.setImageBitmap(value);
-        if (fullImage != null) fullImage.setImageBitmap(value);
+        image.setPageBitmap(value, samePage);
+        if (fullImage != null) fullImage.setPageBitmap(value, samePage);
         if (adjustmentDialog != null) adjustmentDialog.showBitmap(value, page);
         updatePageLabels();
         updateControls();
@@ -570,6 +634,12 @@ public final class ReviewWorkspace extends LinearLayout {
         super.onDetachedFromWindow();
     }
 
+    /** Start the regular preview without scrolling the list. */
+    void previewFirstRow() {
+        if (busy || directory == null || directory.sourceCount() == 0 || currentPage > 0) return;
+        selectRow(0);
+    }
+
     /** Reveals a current imported source row. Removed entries from an old tree have no source index here. */
     public boolean revealSourceRow(int sourceIndex) {
         return selectRow(sourceIndex, true);
@@ -580,9 +650,20 @@ public final class ReviewWorkspace extends LinearLayout {
     private boolean selectRow(int sourceIndex, boolean reveal) {
         if (busy || directory == null || adjustments == null
                 || sourceIndex < 0 || sourceIndex >= directory.sourceCount()) return false;
+        int previous = directory.selectedSourceIndex();
         directory.select(sourceIndex);
-        setSearchText(directory.query());
-        refreshRows(reveal);
+        if (reveal) {
+            setSearchText(directory.query());
+            refreshRows(true);
+        } else {
+            displayed = directory.visibleRows();
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View child = list.getChildAt(i);
+                if (!(child instanceof DirectoryCell)) continue;
+                DirectoryCell cell = (DirectoryCell) child;
+                if (cell.source == previous || cell.source == sourceIndex) cell.highlight(cell.source == sourceIndex);
+            }
+        }
         TocParser.Row row = adjustments.rows().get(sourceIndex);
         hideKeyboard(search);
         requestPage.accept(row.pdfPage, row.title);
@@ -600,7 +681,9 @@ public final class ReviewWorkspace extends LinearLayout {
         return true;
     }
 
-    private void refreshRows(boolean reveal) {
+    private void refreshRows(boolean reveal) { refreshRows(reveal, false); }
+
+    private void refreshRows(boolean reveal, boolean resetScroll) {
         int first = list.getFirstVisiblePosition();
         View firstView = list.getChildAt(0);
         int top = firstView == null ? 0 : firstView.getTop();
@@ -609,9 +692,19 @@ public final class ReviewWorkspace extends LinearLayout {
         adapter.notifyDataSetChanged();
         int position = -1;
         int wanted = reveal && directory != null ? directory.selectedSourceIndex() : anchor;
-        for (int i = 0; i < displayed.size(); i++) if (displayed.get(i).sourceIndex == wanted) { position = i; break; }
-        final int restore = position < 0 ? 0 : position;
-        final int restoreTop = reveal ? 0 : top;
+        if (!resetScroll && wanted >= 0) {
+            // Display order always follows the source, including filtered parents and collapsed branches.
+            int low = 0, high = displayed.size() - 1;
+            while (low <= high) {
+                int mid = (low + high) >>> 1;
+                int source = displayed.get(mid).sourceIndex;
+                if (source == wanted) { position = mid; break; }
+                if (source < wanted) low = mid + 1;
+                else high = mid - 1;
+            }
+        }
+        final int restore = resetScroll || position < 0 ? 0 : position;
+        final int restoreTop = reveal || resetScroll || position < 0 ? 0 : top;
         int generation = ++refreshGeneration;
         list.post(() -> {
             if (generation == refreshGeneration && !displayed.isEmpty()) list.setSelectionFromTop(restore, restoreTop);
@@ -621,7 +714,8 @@ public final class ReviewWorkspace extends LinearLayout {
             String summary = directory.isSearching() ? getString(R.string.review_v12_search_counts,
                     directory.matchCount(), displayed.size(), directory.sourceCount())
                     : getString(R.string.review_v12_counts, directory.sourceCount(), displayed.size());
-            counts.setText(getString(R.string.workflow_review_summary, summary, getString(R.string.review_v12_list_hint)));
+            counts.setText(directory.isSearching() || displayed.size() != directory.sourceCount()
+                    ? summary : getString(R.string.review_v12_list_hint));
             counts.setContentDescription(directory.isSearching()
                     ? getString(R.string.review_search_counts, directory.matchCount(), displayed.size(), directory.sourceCount())
                     : getString(R.string.review_counts, displayed.size(), directory.sourceCount()));
@@ -645,8 +739,10 @@ public final class ReviewWorkspace extends LinearLayout {
         menu.getMenu().add(0, 1, 0, R.string.review_expand_all).setEnabled(!directory.isSearching());
         menu.getMenu().add(0, 2, 1, R.string.review_roots_only).setEnabled(!directory.isSearching());
         menu.getMenu().add(0, 3, 2, R.string.review_locate_selected).setEnabled(directory.selectedSourceIndex() >= 0);
-        menu.getMenu().add(0, 4, 3, R.string.review_adjust_pages);
-        menu.getMenu().add(0, 5, 4, R.string.review_restore_mapping).setEnabled(isAdjusted());
+        if (mappingEnabled) {
+            menu.getMenu().add(0, 4, 3, R.string.review_adjust_pages);
+            menu.getMenu().add(0, 5, 4, R.string.review_restore_mapping).setEnabled(isAdjusted());
+        }
         menu.setOnMenuItemClickListener(item -> {
             if (busy || directory == null) return true;
             switch (item.getItemId()) {
@@ -666,7 +762,7 @@ public final class ReviewWorkspace extends LinearLayout {
     }
 
     private void restoreMapping() {
-        if (busy || adjustments == null || !adjustments.isAdjusted()) return;
+        if (!mappingEnabled || busy || adjustments == null || !adjustments.isAdjusted()) return;
         adjustments.reset();
         directory.updateRows(adjustments.rows());
         refreshRows(false);
@@ -691,13 +787,29 @@ public final class ReviewWorkspace extends LinearLayout {
         updatePageContext();
     }
 
+    private void configureReturnToTarget(TextView context) {
+        context.setTextColor(appearance.accent);
+        context.setMinimumHeight(dp(48));
+        context.setGravity(Gravity.CENTER_VERTICAL);
+        pad(context, 8, 2, 8, 4);
+        context.setOnClickListener(v -> {
+            if (busy || directory == null || adjustments == null) return;
+            int index = directory.selectedSourceIndex();
+            if (index < 0) return;
+            TocParser.Row row = adjustments.rows().get(index);
+            if (row.pdfPage != currentPage) requestPage.accept(row.pdfPage, row.title);
+        });
+    }
+
     private void updatePageContext() {
         int selected = directory == null ? -1 : directory.selectedSourceIndex();
         int target = selected < 0 || adjustments == null ? 0 : adjustments.rows().get(selected).pdfPage;
         boolean different = currentPage > 0 && target > 0 && currentPage != target;
+        pageContext.setEnabled(!busy);
         pageContext.setVisibility(different ? VISIBLE : GONE);
         if (different) pageContext.setText(getString(R.string.review_browsing_other_page, currentPage, target));
         if (fullContext != null) {
+            fullContext.setEnabled(!busy);
             fullContext.setVisibility(different ? VISIBLE : GONE);
             if (different) fullContext.setText(getString(R.string.review_browsing_other_page, currentPage, target));
         }
@@ -733,7 +845,7 @@ public final class ReviewWorkspace extends LinearLayout {
         header.addView(close);
         fullShell.addView(header);
         fullContext = label(dialog.getContext(), R.string.review_preview_hint, 13);
-        fullContext.setTextColor(appearance.secondaryText);
+        configureReturnToTarget(fullContext);
         fullContext.setVisibility(GONE);
         fullShell.addView(fullContext);
         LinearLayout zoomBar = row(dialog.getContext());
@@ -741,7 +853,8 @@ public final class ReviewWorkspace extends LinearLayout {
         Button in = button(dialog.getContext(), R.string.review_zoom_in, () -> fullImage.zoomIn());
         Button fit = button(dialog.getContext(), R.string.review_fit, () -> fullImage.resetZoom());
         fullZoomButtons = new Button[]{out, in, fit};
-        for (Button control : fullZoomButtons) zoomBar.addView(control, new LayoutParams(0, -2, 1));
+        for (Button control : fullZoomButtons) addControl(zoomBar, control, new LayoutParams(0, -2, 1));
+        pad(zoomBar, 0, 4, 0, 6);
         fullShell.addView(zoomBar);
         fullImage = new ZoomImageView(dialog.getContext());
         fullImage.setBackgroundColor(appearance.surfaceVariant);
@@ -778,10 +891,11 @@ public final class ReviewWorkspace extends LinearLayout {
         updatePageLabels();
         fullPageControls.updateLayout(Math.max(1f, getResources().getConfiguration().fontScale * appearance.textSp(1)));
         fullPageControls.update();
+        if (bitmap != null && bitmap.getWidth() < 1400) requestPage.accept(currentPage, currentTitle);
     }
 
     private void showAdjustment() {
-        if (busy || adjustments == null || adjustmentDialog != null) return;
+        if (!mappingEnabled || busy || adjustments == null || adjustmentDialog != null) return;
         hideKeyboard(search);
         adjustmentDialog = new AdjustmentDialog();
         adjustmentDialog.show();
@@ -877,9 +991,10 @@ public final class ReviewWorkspace extends LinearLayout {
             pad(previous, 4, 8, 4, 8);
             pad(next, 4, 8, 4, 8);
             container.addView(previous, new LayoutParams(dp(48), -2));
-            container.addView(number, new LayoutParams(0, -2, 1));
-            container.addView(go, new LayoutParams(dp(56), -2));
-            container.addView(next, new LayoutParams(dp(48), -2));
+            addControl(container, number, new LayoutParams(0, -2, 1));
+            addControl(container, go, new LayoutParams(dp(56), -2));
+            addControl(container, next, new LayoutParams(dp(48), -2));
+            pad(container, 0, 6, 0, 0);
             number.setOnEditorActionListener((view, action, event) -> {
                 if (action == EditorInfo.IME_ACTION_GO || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
                         && event.getAction() == KeyEvent.ACTION_DOWN)) { go(); return true; }
@@ -1026,7 +1141,7 @@ public final class ReviewWorkspace extends LinearLayout {
         void show() {
             dialog.show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-                if (busy || candidate == null || adjustments != sourceAdjustment || directory == null) return;
+                if (!mappingEnabled || busy || candidate == null || adjustments != sourceAdjustment || directory == null) return;
                 try {
                     adjustments.apply(candidate);
                     directory.updateRows(adjustments.rows());
@@ -1283,6 +1398,7 @@ public final class ReviewWorkspace extends LinearLayout {
     }
 
     private void styleTree(View view) {
+        if (view instanceof ReviewList) return; // Cell colors are rebound by the adapter.
         if (view instanceof RadioButton) appearance.styleChoice((RadioButton) view);
         else if (view instanceof Button) appearance.styleButton((Button) view, false);
         else if (view instanceof EditText) appearance.styleInput((EditText) view);
@@ -1300,6 +1416,11 @@ public final class ReviewWorkspace extends LinearLayout {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) styleTree(group.getChildAt(i));
         }
+    }
+
+    private void addControl(LinearLayout bar, View view, LayoutParams params) {
+        if (bar.getChildCount() > 0) params.setMarginStart(dp(6));
+        bar.addView(view, params);
     }
 
     private void pad(View view, int left, int top, int right, int bottom) {

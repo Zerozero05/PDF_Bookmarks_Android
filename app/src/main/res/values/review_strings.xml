@@ -16,7 +16,7 @@
     <string name="review_row_description">%1$s，%2$d级目录，PDF实际第%3$d页</string>
     <string name="review_counts">显示 %1$d / %2$d 条 · 生成写入全部目录</string>
     <string name="review_search_counts">%1$d 个匹配 · 显示 %2$d / %3$d 条；生成仍写入全部目录</string>
-    <string name="review_preview_hint">点击目录查看目标页；双指或双击缩放。</string>
+    <string name="review_preview_hint">选择目录查看目标页，双击或双指缩放</string>
     <string name="review_zoom_in">＋</string>
     <string name="review_zoom_out">−</string>
     <string name="review_fit">适页</string>
@@ -29,7 +29,7 @@
     <string name="review_restore_mapping">恢复导入页码</string>
     <string name="review_loading">正在读取PDF实际第 %1$d 页…</string>
     <string name="review_page_error">该页预览失败：%1$s</string>
-    <string name="review_page_title">%1$s · 实际第 %2$d 页 · %3$d%%</string>
+    <string name="review_page_title">%2$d 页 · %3$d%%　%1$s</string>
     <string name="review_previous">‹</string>
     <string name="review_next">›</string>
     <string name="review_go">跳页</string>
@@ -39,7 +39,7 @@
     <string name="review_next_page">查看下一实际页</string>
     <string name="review_page_range">请输入 1–%1$d 的PDF实际页码</string>
     <string name="review_manual_preview">目标页核对</string>
-    <string name="review_browsing_other_page">浏览第 %1$d 页 · 所选目录目标第 %2$d 页；浏览不会修改目录目标。</string>
+    <string name="review_browsing_other_page">正在浏览第 %1$d 页　↩ 返回目标页 %2$d</string>
     <string name="review_adjust_explanation">以导入后的PDF实际目标页为基准，重复试算不叠加。原JSON不改动；先抽查预览，再明确应用。应用后需要重新勾选核对。</string>
     <string name="review_overall_offset">整体偏移</string>
     <string name="review_segments">分段调整</string>

@@ -40,6 +40,43 @@ public final class EngineTests {
                 "existing info");
         });
         test("中文希腊字母Emoji三级树及末页", () -> write("nested", input("plain"), rows, false));
+        test("合成 Jasminum 和桌面目录连续写入及替换，逐条核对层级、页码和标题", () -> {
+            File source = input("long-book");
+            int pages = PdfBookmarks.inspect(source).pageCount;
+            check(pages == 434, "synthetic document pages");
+            for (String format : List.of("jasminum", "desktop")) {
+                String json = Files.readString(new File(fixtures, "example-" + format + ".json").toPath(),
+                        StandardCharsets.UTF_8);
+                TocParser.Parsed parsed = TocParser.parse(json, pages);
+                check(parsed.sourceKind.equals(format) && parsed.rows.size() == 70, "70 synthetic rows");
+                for (int i = 0; i < parsed.rows.size(); i++) {
+                    int chapter = i / 10, section = i % 10;
+                    TocParser.Row row = parsed.rows.get(i);
+                    String title = section == 0 ? "示例第" + (chapter + 1) + "章" : "第" + section + "节";
+                    int page = 12 + chapter * 60 + 5 * Math.max(0, section - 1);
+                    check(title.equals(row.title) && row.level == (section == 0 ? 1 : 2) && row.pdfPage == page,
+                            format + " title, level or target mismatch at " + i);
+                }
+                write(format, source, parsed.rows, format.equals("desktop"));
+                source = new File(output, format + "-bookmarks.pdf");
+            }
+        });
+        test("单条书签直达末页", () ->
+            write("one", input("long-book"), List.of(row(1, "末页", 434)), false));
+        test("长目录跨页逆序和重复目标仍逐条匹配", () -> {
+            List<TocParser.Row> many = new ArrayList<>();
+            for (int i = 0; i < 1000; i++) {
+                int page = i == 0 ? 434 : 1 + ((i / 2) * 37) % 434;
+                many.add(row(i % 10 == 0 ? 1 : 2, "第" + i + "节", page));
+            }
+            write("long", input("long-book"), many, false);
+        });
+        test("已取消的读取会停止，后续读取正常", () -> {
+            Thread.currentThread().interrupt();
+            try { reject(() -> PdfBookmarks.inspect(input("existing"))); }
+            finally { Thread.interrupted(); }
+            check(PdfBookmarks.inspect(input("existing")).existingCount == 2, "subsequent inspect");
+        });
         test("默认skip拒绝已有书签且不创建输出", () ->
             rejectWrite(input("existing"), new File(output, "skipped.pdf"), rows, false));
         test("明确replace替换完整已有树", () -> write("replace", input("existing"), rows, true));

@@ -1,5 +1,6 @@
 package cn.local.pdfbookmarks;
 
+import java.util.AbstractList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -33,6 +34,28 @@ public final class DirectoryViewModel {
     private final Set<Integer> collapsed = new HashSet<>();
     private String query = "", foldedQuery = "";
     private int selectedSourceIndex = -1;
+    private List<VisibleRow> projection;
+    private boolean[] included;
+    private int matches;
+
+    // Selection is independent of filtering. Old adapter snapshots must retain their selection.
+    private static final class Selection extends AbstractList<VisibleRow> {
+        private final List<VisibleRow> items;
+        private final int selected;
+
+        Selection(List<VisibleRow> items, int selected) {
+            this.items = items;
+            this.selected = selected;
+        }
+
+        @Override public int size() { return items.size(); }
+
+        @Override public VisibleRow get(int position) {
+            VisibleRow row = items.get(position);
+            if (row.sourceIndex != selected) return row;
+            return new VisibleRow(selected, row.row, row.hasChildren, row.expanded, row.matched, true);
+        }
+    }
 
     public DirectoryViewModel(List<TocParser.Row> sourceRows) {
         rows = validatedRows(sourceRows);
@@ -60,14 +83,17 @@ public final class DirectoryViewModel {
 
     public void setQuery(String value) {
         query = trimQuery(value);
-        foldedQuery = query.toLowerCase(Locale.ROOT);
+        String next = query.toLowerCase(Locale.ROOT);
+        if (foldedQuery.equals(next)) return;
+        foldedQuery = next;
+        included = null;
+        projection = null;
     }
 
     public int matchCount() {
         if (!isSearching()) return rows.size();
-        int count = 0;
-        for (String title : foldedTitles) if (title.contains(foldedQuery)) count++;
-        return count;
+        ensureProjection();
+        return matches;
     }
 
     public boolean hasChildren(int sourceIndex) {
@@ -84,12 +110,19 @@ public final class DirectoryViewModel {
         checkIndex(sourceIndex);
         if (isSearching() || !hasChildren(sourceIndex)) return false;
         if (!collapsed.add(sourceIndex)) collapsed.remove(sourceIndex);
+        projection = null;
         return true;
     }
 
-    public void expandAll() { collapsed.clear(); }
+    public void expandAll() {
+        if (!collapsed.isEmpty()) {
+            collapsed.clear();
+            projection = null;
+        }
+    }
 
     public void topLevelOnly() {
+        projection = null;
         collapsed.clear();
         for (int i = 0; i < rows.size(); i++) {
             if (subtreeEnds[i] > i + 1) collapsed.add(i);
@@ -111,7 +144,7 @@ public final class DirectoryViewModel {
         if (selectedSourceIndex < 0) return false;
         if (isSearching() && !includedBySearch()[selectedSourceIndex]) setQuery("");
         for (int parent = parents[selectedSourceIndex]; parent >= 0; parent = parents[parent]) {
-            collapsed.remove(parent);
+            if (!collapsed.isEmpty() && collapsed.remove(parent) && !isSearching()) projection = null;
         }
         return true;
     }
@@ -126,25 +159,35 @@ public final class DirectoryViewModel {
                     || !Objects.equals(before.printedPage, after.printedPage)) throw changedSource();
         }
         rows = candidate;
+        projection = null;
     }
 
     public List<VisibleRow> visibleRows() {
-        List<VisibleRow> visible = new ArrayList<>();
+        ensureProjection();
+        return new Selection(projection, selectedSourceIndex);
+    }
+
+    private void ensureProjection() {
+        if (projection != null) return;
         boolean searching = isSearching();
-        boolean[] included = searching ? includedBySearch() : null;
+        boolean[] visibleBySearch = searching ? includedBySearch() : null;
+        List<VisibleRow> visible = new ArrayList<>();
+        matches = 0;
         for (int i = 0; i < rows.size(); i++) {
-            if (searching && !included[i]) continue;
+            if (searching && !visibleBySearch[i]) continue;
             boolean children = subtreeEnds[i] > i + 1;
             boolean expanded = children && (searching || !collapsed.contains(i));
-            visible.add(new VisibleRow(i, rows.get(i), children, expanded,
-                    searching && foldedTitles[i].contains(foldedQuery), i == selectedSourceIndex));
+            boolean matched = searching && foldedTitles[i].contains(foldedQuery);
+            if (matched) matches++;
+            visible.add(new VisibleRow(i, rows.get(i), children, expanded, matched, false));
             if (!searching && children && !expanded) i = subtreeEnds[i] - 1;
         }
-        return Collections.unmodifiableList(visible);
+        projection = visible;
     }
 
     private boolean[] includedBySearch() {
-        boolean[] included = new boolean[rows.size()];
+        if (included != null) return included;
+        included = new boolean[rows.size()];
         for (int i = rows.size() - 1; i >= 0; i--) {
             included[i] |= foldedTitles[i].contains(foldedQuery);
             if (included[i] && parents[i] >= 0) included[parents[i]] = true;

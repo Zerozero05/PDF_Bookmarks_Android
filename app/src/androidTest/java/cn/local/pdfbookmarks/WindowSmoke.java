@@ -13,7 +13,7 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
@@ -328,7 +328,7 @@ public final class WindowSmoke {
     }
 
     private static boolean checked(Activity activity, String name) throws Exception {
-        return ((CheckBox) field(activity, name)).isChecked();
+        return ((CompoundButton) field(activity, name)).isChecked();
     }
 
     private static Object field(Object object, String name) throws Exception {

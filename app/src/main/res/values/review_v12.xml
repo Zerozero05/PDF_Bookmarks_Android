@@ -5,7 +5,7 @@
     <string name="review_v12_actions">目录操作</string>
     <string name="review_v12_counts">共 %1$d 条 · 当前显示 %2$d 条</string>
     <string name="review_v12_search_counts">找到 %1$d 条 · 显示 %2$d / %3$d 条</string>
-    <string name="review_v12_list_hint">点按预览 · 长按详情；生成仍包含全部目录</string>
+    <string name="review_v12_list_hint">点按预览 · 长按查看完整标题</string>
     <string name="review_v12_row_details">目录详情</string>
     <string name="review_v12_row_meta">第 %1$d 条 · %2$d 级目录</string>
     <string name="review_v12_original_page">导入目标页</string>

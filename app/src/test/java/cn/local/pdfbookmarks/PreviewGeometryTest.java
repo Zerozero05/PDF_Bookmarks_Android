@@ -38,6 +38,19 @@ public class PreviewGeometryTest {
         image.pan(70, -70); image.reset(); assertEquals(1, image.zoom(), 0); assertEquals(0, image.left(), .001f); assertEquals(0, image.top(), .001f);
         assertFalse(image.zoomBy(.1f, 200, 300));
     }
+    @Test public void sharperSamePagePreservesMagnificationAndReadingPosition() {
+        PreviewGeometry.Zoom image = portrait();
+        assertTrue(image.zoomBy(2.4f, 100, 180));
+        assertTrue(image.pan(37, -56));
+        float left = image.left(), top = image.top();
+        image.refineContent(1400, 2100);
+        assertEquals(2.4f, image.zoom(), .001f);
+        assertEquals(left, image.left(), .001f);
+        assertEquals(top, image.top(), .001f);
+        image.refineContent(0, 0);
+        assertFalse(image.ready());
+        assertEquals(1, image.zoom(), 0);
+    }
     @Test public void changingThePageResetsZoomButChangingWindowKeepsIt() {
         PreviewGeometry.Zoom image = portrait(); image.zoomBy(2, 200, 300); image.pan(80, -30);
         image.setViewport(600, 400); assertEquals(2, image.zoom(), 0); assertTrue(image.left() <= .001f || !image.hasHorizontalOverflow());
