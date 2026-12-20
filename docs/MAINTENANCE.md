@@ -2,6 +2,16 @@
 
 适用当前PDF＋JSON版。首次交接或续接先读根WORK_CHECKPOINT.md及最新工作交接，再读[现行需求](REQUIREMENTS.md)与VALIDATION.md；不能用旧无障碍工程替代本工程。
 
+## v1.5.0 本地试用维护
+
+- `WorkspaceFlow` 只决定当前主动作，导航与实际执行分离。存储权限、输入内容、旧目录和恢复状态在执行点再次核对。文件选择器使用 `PickerRequest` 匹配启动编号，勿把迟到的另存结果交给后续任务。
+- `DirectoryViewModel` 的显示行基于只读投影，选中项单独记录。变更过滤、层级或目标时按需失效。`DirectoryDiff.Preview` 的复用依据是不可变列表身份，禁止用于跳过文件回读或覆盖前核验。草稿写入后台串行执行，状态更改依靠修订号隔离。
+- `PageReader` 仅供预览执行器使用。位图缓存取堆上限的十分之一与 16 MiB 中较小值，普通预览和全屏分别限制在 200 万和 400 万像素。切换文档或生成时使旧回调失效并释放渲染器。勿回收仍被视图引用的页面。 `ReadSession.releaseAbandoned` 只处理本工具私有缓存中带有上次进程工作标记的目录，遇陌生文件、链接、未标记目录或当前进程标记跳过。草稿、导入数据和待恢复文件不属于其范围。
+- `ReadSession.pinSource` 先持久化本次确切路径，再用同卷原子移动将已读文件交给恢复区，不要求设备支持硬链接。移动失败时不替换外部 PDF。恢复时只清理当前记录精确指向的 `work-<UUID>.pdf`，原位置、名称、内容与内部文件都要重新核对。旧版 UUID 文件不自动回收。`currentReplacement` 记录本次 PDF，兼容旧的 `lastReplacement` 和 `lastBackup`。校验成功后清理本次旧件，中断时 `pendingCleanup` 指定唯一可续办清单。享做合并和覆盖都按本次记录处理。再次另存用已校验的目标 URI，避免长期保留输出缓存。
+- `PdfBookmarks` 生成和回读用不同的目标页查询路径。生成复用同页目标，回读多项时建立页面对象索引。消息摘要不支持复制时保留双摘要计算。享做配置复核只对必要的初始内容保留字节，避免为每次摘要再分配整份配置。
+- 运行原有单测和 testengine 合成场景，特别是两份 JSON 连续写入同一输出链。设备部分检查 `WindowSmoke`、`Workflow140Smoke` 和 `Share142Smoke` 的主流程。先确认测试主机与普通应用包名和数据目录隔离，禁止拿原笔记做写入故障注入。`review150 true` 只在隔离主机执行合成文档替换。`grant150 true` 只检查授权界面与取消，不确认移除。参见[设备记录](DEVICE_ACCEPTANCE.md#device-v150)。
+- 设计参考 [Android 自适应布局](https://developer.android.com/develop/ui/views/layout/canonical-layouts)、[触控与可访问性](https://developer.android.com/guide/topics/ui/accessibility/apps)、[布局性能](https://developer.android.com/develop/ui/views/layout/improving-layouts/optimizing-layouts)、[PdfRenderer 资源生命周期](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer)及 [MessageDigest.clone](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html#clone())。未新增运行时依赖。
+
 ## v1.4.2 分享输入与保存性能维护
 
 1.4.2／code19已正式发布为Latest，Release424770647，保留原程序和五附件字节；公开下载、标签源码及旧版本保持的独立核验已通过，详见[正式记录](../VALIDATION.md#formal-v142-2026-10-27)。[完整记录](../CHANGELOG.md#v1-4-2)与[用法](USER_GUIDE.md#v142-json-输入与保存)同步维护；旧段落保持当时行为，不覆盖本次经确认的默认值。

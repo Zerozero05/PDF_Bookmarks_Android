@@ -33,6 +33,45 @@ public final class PdfOutputDigestTest {
         assertArrayEquals(complete, Files.readAllBytes(output.toPath()));
     }
 
+    @Test public void exactBufferBoundaryAndFollowingByteAreIndependentlyVerified() throws Exception {
+        byte[] content = new byte[65537];
+        content[65535] = 11;
+        content[65536] = 29;
+        byte[] prefix = Arrays.copyOf(content, 65536);
+        Files.write(output.toPath(), content);
+        assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(content)), verify(prefix).sha256);
+        content[65535] = 42;
+        Files.write(output.toPath(), content);
+        assertThrows(IOException.class, () -> verify(prefix));
+    }
+
+    @Test public void nonCloneableProviderStillChecksBothDigests() throws Exception {
+        byte[] content = new byte[131081];
+        for (int i = 0; i < content.length; i++) content[i] = (byte) (19 * i);
+        byte[] prefix = Arrays.copyOf(content, 131079);
+        Files.write(output.toPath(), content);
+        Method method = PdfBookmarks.class.getDeclaredMethod("verifyContent", File.class, long.class,
+                byte[].class, long.class, MessageDigest.class);
+        method.setAccessible(true);
+        MessageDigest engine = MessageDigest.getInstance("SHA-256");
+        MessageDigest nonCloneable = new MessageDigest("SHA-256") {
+            @Override protected void engineUpdate(byte value) { engine.update(value); }
+            @Override protected void engineUpdate(byte[] bytes, int start, int length) { engine.update(bytes, start, length); }
+            @Override protected byte[] engineDigest() { return engine.digest(); }
+            @Override protected void engineReset() { engine.reset(); }
+        };
+        assertThrows(CloneNotSupportedException.class, nonCloneable::clone);
+        byte[] expected = MessageDigest.getInstance("SHA-256").digest(prefix);
+        PdfBookmarks.VerifiedOutput result = (PdfBookmarks.VerifiedOutput) method.invoke(null,
+                output, (long) prefix.length, expected, output.length(), nonCloneable);
+        assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(content)), result.sha256);
+        expected[0] ^= 1;
+        InvocationTargetException failure = assertThrows(InvocationTargetException.class, () ->
+                method.invoke(null, output, (long) prefix.length, expected, output.length(), nonCloneable));
+        assertTrue(failure.getCause() instanceof IOException);
+        assertTrue(failure.getCause().getMessage().contains("字节前缀"));
+    }
+
     @Test public void addedRevisionBytesContributeToTheCompleteDigest() throws Exception {
         byte[] original = {1, 2, 3, 4};
         byte[] first = {1, 2, 3, 4, 10, 11}, second = {1, 2, 3, 4, 10, 12};

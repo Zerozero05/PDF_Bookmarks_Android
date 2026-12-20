@@ -42,6 +42,88 @@ public final class BackupCleanupTest {
         // 本轮不清理验证产物；fixture 路径在测试日志中保留。
     }
 
+    @Test public void freshCommitRetiresOnlyThisPair() throws Exception {
+        BackupCleanup.Item current = batchItem(provider, output, backup, privateBackup);
+        BackupCleanup.Item unrelated = secondItem();
+        BackupCleanup.discardCurrent(current, () -> {});
+        assertEquals(1, provider.deletes);
+        assertEquals(backup.uri, provider.deletedUri);
+        assertFalse(current.privateBackup.exists());
+        assertArrayEquals(NEW, provider.data.get(output.name));
+        assertTrue(unrelated.privateBackup.exists());
+        assertEquals(0, ((MemoryProvider) unrelated.provider).deletes);
+    }
+
+    @Test public void freshCleanupRejectsLostIdentityChangedContentAndInterruptedTask() throws Exception {
+        BackupCleanup.Item current = batchItem(provider, output, backup, privateBackup);
+        provider.documents.put(backup.name, new StagedReplacement.Document(output.uri, backup.name));
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {}));
+        provider.documents.put(backup.name, backup);
+        provider.data.put(backup.name, NEW);
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {}));
+        provider.data.put(backup.name, OLD);
+        provider.data.put(output.name, OLD);
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {}));
+        provider.data.put(output.name, NEW);
+        Thread.currentThread().interrupt();
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {}));
+        assertTrue(Thread.interrupted());
+        assertTrue(current.privateBackup.exists());
+        assertEquals(0, provider.deletes);
+    }
+
+    @Test public void sameUriWithChangedBytesAtFinalGuardIsRetained() throws Exception {
+        for (boolean changeOutput : new boolean[]{false, true}) {
+            MemoryProvider source = new MemoryProvider(output, backup);
+            BackupCleanup.Item current = batchItem(source, output, backup, privateBackup);
+            int[] checks = {0};
+            assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {
+                if (++checks[0] == 2) {
+                    if (changeOutput) source.data.put(output.name, OLD);
+                    else source.data.put(backup.name, NEW);
+                }
+            }));
+            assertEquals(0, source.deletes);
+            assertTrue(current.privateBackup.exists());
+        }
+    }
+
+    @Test public void changedOutputImmediatelyBeforePinReleaseKeepsPin() throws Exception {
+        BackupCleanup.Item current = batchItem(provider, output, backup, privateBackup);
+        int[] checks = {0};
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {
+            if (provider.deletes == 1 && ++checks[0] == 2) provider.data.put(output.name, OLD);
+        }));
+        assertEquals(1, provider.deletes);
+        assertTrue(current.privateBackup.exists());
+    }
+
+    @Test public void providerLosingOutputCannotReleaseRecoveryPin() throws Exception {
+        for (DeleteMode mode : new DeleteMode[]{DeleteMode.REMOVE_BOTH, DeleteMode.CORRUPT_NEW_AFTER_REMOVE,
+                DeleteMode.THROW_AFTER_REMOVE, DeleteMode.NO_OP, DeleteMode.SECURITY, DeleteMode.FALSE_AFTER_REMOVE}) {
+            MemoryProvider failing = new MemoryProvider(output, backup);
+            failing.mode = mode;
+            BackupCleanup.Item current = batchItem(failing, output, backup, privateBackup);
+            assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {}));
+            assertTrue(current.privateBackup.exists());
+            assertEquals(0, ((MemoryFile) current.privateBackup).deletes);
+            assertEquals(1, failing.deletes);
+        }
+    }
+
+    @Test public void interruptedSingleCleanupCanResumeWithoutDeletingTwice() throws Exception {
+        BackupCleanup.Item current = batchItem(provider, output, backup, privateBackup);
+        assertThrows(IOException.class, () -> BackupCleanup.discardCurrent(current, () -> {
+            if (provider.deletes == 1) throw new IOException("记录已变化");
+        }));
+        assertTrue(current.privateBackup.exists());
+        assertEquals(1, provider.deletes);
+        BackupCleanup.removeAll(Arrays.asList(current), true, () -> {});
+        assertFalse(current.privateBackup.exists());
+        assertEquals(1, provider.deletes);
+        assertArrayEquals(NEW, provider.data.get(output.name));
+    }
+
     @Test public void successOnlyDeletesOldBackupAndRetainsNewAndPrivateCopies() throws Exception {
         assertTrue(remove());
         assertEquals(1, provider.deletes);

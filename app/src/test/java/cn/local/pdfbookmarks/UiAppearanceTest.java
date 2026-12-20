@@ -41,6 +41,13 @@ public class UiAppearanceTest {
             assertTrue(contrast(appearance.text,appearance.surface)>7);
             assertTrue(contrast(appearance.onAccent,appearance.accent)>4.5);
             assertTrue(contrast(appearance.secondaryText,appearance.surface)>4.5);
+            assertTrue(contrast(appearance.accent,appearance.page)>4.5);
+            assertTrue(contrast(appearance.accent,appearance.surfaceVariant)>4.5);
+            assertTrue(contrast(appearance.accent,appearance.selectedRow)>4.5);
+            assertTrue(contrast(appearance.secondaryText,appearance.surfaceVariant)>4.5);
+            assertTrue(contrast(appearance.disabledText,appearance.disabledBackground)>4.5);
+            assertTrue(contrast(appearance.statusText,appearance.statusBg)>4.5);
+            assertTrue(contrast(appearance.error,appearance.errorBg)>4.5);
         }
     }
     private static double contrast(int a,int b){

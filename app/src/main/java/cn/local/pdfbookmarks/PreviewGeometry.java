@@ -44,6 +44,17 @@ public final class PreviewGeometry {
             dimensions(width, height); contentWidth = width; contentHeight = height; reset();
         }
 
+        /** A sharper render of the same page must not move the reader's viewport. */
+        void refineContent(float width, float height) {
+            dimensions(width, height);
+            if (!ready() || width == 0 || height == 0) { setContent(width, height); return; }
+            float oldWidth = contentWidth * scale(), oldHeight = contentHeight * scale();
+            contentWidth = width; contentHeight = height;
+            offsetX *= contentWidth * scale() / oldWidth;
+            offsetY *= contentHeight * scale() / oldHeight;
+            constrain();
+        }
+
         public void reset() { zoom = 1f; offsetX = 0; offsetY = 0; }
         public boolean ready() { return viewWidth > 0 && viewHeight > 0 && contentWidth > 0 && contentHeight > 0; }
         public float zoom() { return zoom; }

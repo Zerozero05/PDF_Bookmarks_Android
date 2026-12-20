@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.CheckBox;
@@ -78,6 +79,169 @@ public final class Share142Smoke {
         return "PASS: two actual Main generation/save cases; picker cancellation retains verified output and JSON; readonly revoked source keeps source/pending cleanup and removes copy; writable document source removes both; originals unchanged; " + first + " | " + second;
     }
 
+    static String replace150(Instrumentation instrumentation, Activity activity) throws Exception {
+        Share142Smoke checks = new Share142Smoke(instrumentation, activity);
+        checks.require(HOST.equals(activity.getPackageName()), "Replacement allowed only on the isolated host");
+        return checks.replace150();
+    }
+
+    private String replace150() throws Exception {
+        String run = fresh();
+        Uri tree = DocumentsContract.buildTreeDocumentUri(SOURCE + ".transactions", run);
+        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        source(run, "readonly.json", "test-tree", "SEND", "both", true, true);
+        await(() -> activity.checkUriPermission(tree, android.os.Process.myPid(), android.os.Process.myUid(), flags)
+                == PackageManager.PERMISSION_GRANTED, "Isolated test tree was not granted");
+        activity.getContentResolver().takePersistableUriPermission(tree, flags);
+        try {
+            awaitHostFocus();
+            Uri input = DocumentsContract.buildDocumentUriUsingTree(tree, run + "/.note_test.pdf");
+            Uri guard = DocumentsContract.buildDocumentUriUsingTree(tree, run + "/untouched.txt");
+            byte[] original = readSource(input), untouched = readSource(guard);
+            require(original.length > 100 && "never modify".equals(new String(untouched, StandardCharsets.UTF_8)),
+                    "Synthetic test tree did not contain the expected inputs");
+            SharedPreferences prefs = activity.getPreferences(0);
+            String oldRecord = prefs.getString("lastReplacement", null), oldBackup = prefs.getString("lastBackup", null);
+            File pins = new File(activity.getFilesDir(), "pdf-backups");
+            String[] before = pins.isDirectory() ? pins.list() : new String[0];
+            verifyRecovery150(input, original, guard, untouched);
+            JsonInputRef json = accept(fresh(), "deletable.json", "SEND", "both", true, true);
+            onMain(() -> {
+                invoke(activity, "selectInput", new Class<?>[]{int.class, Uri.class}, 1, input);
+                invoke(activity, "loadPreview", new Class<?>[0]);
+            });
+            await(() -> field(activity, "parsed") != null && !(Boolean) field(activity, "busy")
+                    && field(field(activity, "review"), "bitmap") != null, "Missing real SAF preview");
+            ReadSession work = (ReadSession) field(activity, "readSession");
+            require(!EnjoyDirectorySync.recognizes(input) && ".note_test.pdf".equals(field(activity, "pdfName")),
+                    "Test host tried to select a real Enjoy folder or lost the dot prefix");
+            android.graphics.Bitmap first = (android.graphics.Bitmap) field(field(activity, "review"), "bitmap");
+            require(first.getWidth() == 1120 && first.getAllocationByteCount() <= 8_000_000, "Oversized normal preview");
+            capture150(run, "review");
+            captureIcon(run);
+            onMain(() -> {
+                Object review = field(activity, "review");
+                ZoomImageView pane = (ZoomImageView) field(review, "image");
+                pane.zoomIn();
+                require(pane.getZoom() > 1, "Cannot zoom before fullscreen");
+                require(((View) field(review, "fullscreen")).performClick(), "Cannot open full screen");
+                require(field(review, "bitmap") == first && pane.getDrawable() != null, "Blank frame during full resolution request");
+            });
+            await(() -> {
+                android.graphics.Bitmap full = (android.graphics.Bitmap) field(field(activity, "review"), "bitmap");
+                return full != null && full.getWidth() == 1400;
+            }, "Full screen did not restore higher resolution");
+            onMain(() -> {
+                require(((ZoomImageView) field(field(activity, "review"), "image")).getZoom() > 1,
+                        "Full resolution changed pane zoom");
+                activity.onBackPressed();
+            });
+            await(() -> !((ReviewWorkspace) field(activity, "review")).fullscreenVisible(), "Full screen did not close");
+            onMain(() -> {
+                Object controls = field(field(activity, "review"), "pageControls");
+                for (int i = 0; i < 4; i++) require(((View) field(controls, "next")).performClick(), "Fast next failed");
+            });
+            await(() -> (Integer) field(field(activity, "review"), "currentPage") == 5
+                    && field(field(activity, "review"), "bitmap") != null, "Fast navigation lost the final page");
+            onMain(() -> {
+                requireWorkspace(WorkspaceFlow.REVIEW);
+                require(((ZoomImageView) field(field(activity, "review"), "image")).getZoom() == 1,
+                        "Zoom leaked to a different page");
+                CheckBox checked = (CheckBox) field(activity, "confirmed");
+                Button primary = (Button) field(activity, "generate");
+                require(!checked.isChecked() && checked.isShown() && checked.isEnabled(), "Review not initially unconfirmed");
+                checked.performClick();
+                require(checked.isChecked() && primary.isEnabled() && primary.performClick(), "Review did not reach Save");
+                requireWorkspace(WorkspaceFlow.SAVE);
+                require(((RadioButton) field(activity, "overwrite")).isChecked()
+                        && !((RadioButton) field(activity, "saveCopy")).isChecked(), "Replacement not the sole default");
+                if (oldRecord == null && oldBackup == null && !prefs.contains("jsonCleanup")) {
+                    require(!((View) field(activity, "moreToggle")).isShown(), "Empty recovery panel visible");
+                }
+            });
+            require(!((TextView) field(activity, "outputSettings")).getText().toString().contains("享做"),
+                    "Unrelated Enjoy option on an ordinary PDF");
+            capture150(run, "save");
+            onMain(() -> require(((Button) field(activity, "generate")).performClick(), "No write confirmation"));
+            clickGenerateConfirmation();
+            await(() -> !(Boolean) field(activity, "busy") && field(activity, "exportedUri") != null, "SAF replacement did not finish");
+            TaskOutcome outcome = (TaskOutcome) field(activity, "outcome");
+            require(outcome.overall() == TaskOutcome.Overall.COMPLETE && statusOf(outcome, TaskOutcome.Part.CLEANUP) == TaskOutcome.Status.SUCCESS
+                    && statusOf(outcome, TaskOutcome.Part.SAVE) == TaskOutcome.Status.SUCCESS
+                    && statusOf(outcome, TaskOutcome.Part.JSON) == TaskOutcome.Status.SUCCESS, "Incomplete cleanup: " + status());
+            require(input.equals(field(activity, "exportedUri")) && input.toString().equals(prefs.getString("pdf", null)),
+                    "Name, path or persisted identity changed");
+            byte[] output = readSource(input);
+            require(output.length > original.length && java.util.Arrays.equals(original, java.util.Arrays.copyOf(output, original.length)),
+                    "Original PDF bytes were not preserved by incremental writing");
+            try (PDDocument pdf = PDDocument.load(output)) { assertSavedOutline(pdf); }
+            require(java.util.Arrays.equals(untouched, readSource(guard)), "Unrelated sibling changed");
+            Uri folder = DocumentsContract.buildChildDocumentsUriUsingTree(tree, run);
+            try (Cursor cursor = activity.getContentResolver().query(folder,
+                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                require(cursor != null && cursor.getCount() == 2, "Extraneous files left in synthetic tree");
+            }
+            await(() -> !work.source.exists() && !work.ready.exists(), "Whole-book working files retained");
+            require(store().findById(json.id) == null && !prefs.contains("pendingPdf") && !prefs.contains("pendingCleanup")
+                    && !prefs.contains("pendingJournal") && !prefs.contains("currentReplacement")
+                    && java.util.Objects.equals(oldRecord, prefs.getString("lastReplacement", null))
+                    && java.util.Objects.equals(oldBackup, prefs.getString("lastBackup", null))
+                    && java.util.Arrays.equals(before, pins.list()), "Recovery pin or record leaked or prior association changed");
+            require(((android.util.LruCache<?,?>) field(activity,"pageCache")).size() == 0
+                    && field(field(activity,"review"),"bitmap") == null, "Images retained after save");
+            onMain(() -> {
+                Object catalog = ((java.util.Map<?,?>) field(activity, "resultLines")).get(TaskOutcome.Part.CATALOG);
+                require(!((View) field(catalog, "line")).isShown() && statusOf(outcome, TaskOutcome.Part.CATALOG) == TaskOutcome.Status.SKIPPED,
+                        "Unrequested sync shown as unfinished or missing from task details");
+                TextView file = (TextView) field(activity, "resultFile");
+                require(file.isShown() && file.isEnabled() && "已保存：.note_test.pdf".contentEquals(file.getText()),
+                        "File label did not keep the exact name or exposed an internal URI");
+            });
+            capture150(run, "result");
+            return "PASS: recovery before/after move, SAF same name + folder, 3 bookmarks with targets, sibling intact, no residual PDF, full screen, rapid page, zero page cache; " + run;
+        } finally {
+            activity.getContentResolver().releasePersistableUriPermission(tree, flags);
+        }
+    }
+
+    private void captureIcon(String run) throws Exception {
+        android.graphics.Bitmap icon = android.graphics.Bitmap.createBitmap(192,192,android.graphics.Bitmap.Config.ARGB_8888);
+        onMain(() -> {
+            android.graphics.drawable.Drawable launcher = activity.getPackageManager().getApplicationIcon(HOST);
+            launcher.setBounds(0,0,192,192);
+            launcher.draw(new android.graphics.Canvas(icon));
+        });
+        int blue = 0, amber = 0;
+        for (int y=0; y<192; y++) for (int x=0; x<192; x++) {
+            int color = icon.getPixel(x,y);
+            if (color == 0xff23395c) blue++;
+            if (color == 0xfff8b958) amber++;
+        }
+        require(blue > 4500 && amber > 300, "Selected launcher palette missing");
+        File file = new File(activity.getCacheDir(), "perf142/" + run + "/icon.png");
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            require(icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream), "Could not capture launcher");
+        } finally { icon.recycle(); }
+    }
+
+    private void capture150(String run, String stage) throws Exception {
+        instrumentation.waitForIdleSync();
+        File root = new File(activity.getCacheDir(), "perf142/" + run);
+        require(root.isDirectory() || root.mkdirs(), "Cannot open isolated evidence folder");
+        AtomicReference<android.graphics.Bitmap> image = new AtomicReference<>();
+        onMain(() -> {
+            View view = activity.getWindow().getDecorView();
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+            view.draw(new android.graphics.Canvas(bitmap));
+            image.set(bitmap);
+        });
+        File file = new File(root, stage + ".png");
+        require(file.createNewFile(), "Screen evidence already exists");
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            require(image.get().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream), "Screen capture failed");
+        } finally { image.get().recycle(); }
+    }
+
     private String pipelineCase(boolean deletable) throws Exception {
         onMain(() -> invoke(activity, "invalidatePlan", new Class<?>[0]));
         String name = deletable ? "deletable.json" : "readonly.json";
@@ -101,15 +265,43 @@ public final class Share142Smoke {
         require(((CheckBox) field(activity, "replace")).isChecked() && ((RadioButton) field(activity, "replaceCatalog")).isChecked()
                         && ((CheckBox) field(activity, "deleteJson")).isChecked(), "New task did not default to replacing both directories and cleaning JSON");
         require(!EnjoyDirectorySync.recognizes(pdfUri), "Synthetic pipeline must never select an Enjoy resource");
-        if (!deletable) revokeAndCheckWorkingInput(input);
+        require(pdf.getName().equals(field(activity, "pdfName")), "Selected PDF name was replaced by a placeholder");
+        ReadSession work = (ReadSession) field(activity, "readSession");
+        if (!deletable) {
+            revokeAndCheckWorkingInput(input);
+            verifyWorkspace();
+        }
 
         IntentFilter filter = new IntentFilter(Intent.ACTION_CREATE_DOCUMENT); filter.addCategory(Intent.CATEGORY_OPENABLE); filter.addDataType("application/pdf");
         Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(filter, new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
         try {
             onMain(() -> {
-                ((CheckBox) field(activity, "overwrite")).setChecked(false);
-                ((CheckBox) field(activity, "confirmed")).setChecked(true);
-                invoke(activity, "confirmWrite", new Class<?>[0]);
+                requireWorkspace(WorkspaceFlow.REVIEW);
+                CheckBox confirmed = (CheckBox) field(activity, "confirmed");
+                Button primary = (Button) field(activity, "generate");
+                require(!confirmed.isChecked() && !primary.isEnabled(), "Review should require an explicit check");
+                require(confirmed.isShown() && confirmed.isEnabled() && confirmed.isClickable(), "Review checkbox inaccessible");
+                confirmed.performClick();
+                require(confirmed.isChecked() && primary.isEnabled() && primary.performClick(), "Review did not advance to Save");
+                requireWorkspace(WorkspaceFlow.SAVE);
+                require(!(Boolean) field(activity, "busy") && !(Boolean) field(activity, "readyVerified"),
+                        "Entering Save must not start a write");
+                RadioButton copy = (RadioButton) field(activity, "saveCopy");
+                RadioButton replace = (RadioButton) field(activity, "overwrite");
+                require(copy.isShown() && copy.isEnabled() && copy.isClickable()
+                        && replace.isShown() && replace.isEnabled() && replace.isClickable(), "Save choices inaccessible");
+                if (deletable) {
+                    // This is the next book in the same Activity. Never silently switch back to overwriting.
+                    require(copy.isChecked() && !replace.isChecked(), "Changing inputs lost the user's copy choice");
+                    replace.performClick();
+                }
+                require(!copy.isChecked() && replace.isChecked(), "Default or explicitly requested replacement not selected");
+                copy.performClick();
+                require(copy.isChecked()
+                                && !((RadioButton) field(activity, "overwrite")).isChecked(),
+                        "Save copy was not an exclusive, visible choice");
+                require(activity.getString(R.string.ui_primary_copy).contentEquals(primary.getText())
+                        && primary.isEnabled() && primary.performClick(), "Primary copy action did not reach write confirmation");
             });
             clickGenerateConfirmation();
             await(() -> (Boolean) field(activity, "readyVerified") && !(Boolean) field(activity, "busy")
@@ -124,6 +316,15 @@ public final class Share142Smoke {
         require(input.equals(shared()) && input.sha256.equals(hash(store().read(input))), "Canceling save removed the selected JSON or its working copy");
         require(sourceStatus(source).getBoolean("exists", false), "Canceling save deleted the source JSON");
         require(originalPdfHash.equals(fileHash(pdf)), "Generation changed the original synthetic PDF");
+        onMain(() -> {
+            requireWorkspace(WorkspaceFlow.SAVE);
+            Button primary = (Button) field(activity, "generate");
+            require(primary.isEnabled() && activity.getString(R.string.ui_primary_save).contentEquals(primary.getText()),
+                    "Canceled export lost its direct continuation");
+            for (Object next : (List<?>) field(activity, "resultActions")) {
+                require(!((View) next).isShown(), "Duplicate continuation in a save-only pending result");
+            }
+        });
 
         File output = new File(directory, fresh() + "-saved.pdf"); require(!output.exists(), "Synthetic save destination already exists");
         onMain(() -> invoke(activity, "exportTo", new Class<?>[]{Uri.class}, Uri.fromFile(output)));
@@ -143,6 +344,8 @@ public final class Share142Smoke {
                 "Completed JSON cleanup retained an active source or working-input selection");
         require(store().findById(input.id) == null && !new File(activity.getFilesDir(), "imports/json/" + input.id + ".json").exists(),
                 "Successful save did not remove its exact working copy and record");
+        await(() -> !work.source.exists() && !work.ready.exists(), "Completed copy retained whole-book cache files");
+        if (!deletable) verifyExtraCopy(directory, output, savedHash, filter, outcome);
         Bundle sourceState = sourceStatus(source);
         require(sourceState.getBoolean("exists", false) != deletable, "Source JSON existence does not match its reported cleanup capability");
         require(sourceState.getInt("delete", -1) == (deletable ? 1 : 0), "Main cleanup issued an unexpected source deletion count");
@@ -158,47 +361,167 @@ public final class Share142Smoke {
         return (deletable ? "doc" : "readonly") + " output=" + output.getAbsolutePath() + " sha256=" + savedHash;
     }
 
+    private void verifyExtraCopy(File directory, File original, String sha, IntentFilter filter, TaskOutcome outcome) throws Exception {
+        File copy = new File(directory, fresh() + "-extra.pdf");
+        require(!copy.exists(), "New synthetic copy already exists");
+        for (boolean cancel : new boolean[]{true, false}) {
+            Instrumentation.ActivityResult reply = cancel ? new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                    : new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(Uri.fromFile(copy)));
+            Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(filter, reply, true);
+            try {
+                onMain(() -> {
+                    requireWorkspace(WorkspaceFlow.SAVE);
+                    Button extra = (Button) field(activity, "export");
+                    if (!extra.isShown()) require(((Button) field(activity, "moreToggle")).performClick(), "Cannot expand extra actions");
+                    require(extra.isShown() && extra.isEnabled() && extra.getText().toString().contains("副本") && extra.performClick(),
+                            "Completed save has no independent extra-copy action");
+                });
+                await(() -> monitor.getHits() == 1 && (Integer) field(activity, "systemPickerRequest") == 0
+                                && !(Boolean) field(activity, "busy"), "Additional-copy picker did not settle");
+            } finally { instrumentation.removeMonitor(monitor); }
+            require(copy.exists() != cancel && (cancel || sha.equals(fileHash(copy))), "Cancelled or completed copy content mismatch");
+            require(outcome.overall() == TaskOutcome.Overall.COMPLETE && statusOf(outcome, TaskOutcome.Part.SAVE) == TaskOutcome.Status.SUCCESS
+                            && statusOf(outcome, TaskOutcome.Part.JSON) == TaskOutcome.Status.RETAINED
+                            && Uri.fromFile(original).equals(field(activity, "exportedUri")) && sha.equals(fileHash(original)),
+                    "Saving an additional copy changed the original result");
+        }
+    }
+
     private void clickGenerateConfirmation() throws Exception {
+        clickConfirmation("确认生成", "生成");
+    }
+
+    private void clickConfirmation(String heading, String label) throws Exception {
         await(() -> {
             AccessibilityNodeInfo root = instrumentation.getUiAutomation().getRootInActiveWindow();
             if (root == null) return false;
             try {
                 if (!HOST.contentEquals(root.getPackageName())) return false;
                 boolean title = false;
-                List<AccessibilityNodeInfo> titles = root.findAccessibilityNodeInfosByText("确认生成");
+                List<AccessibilityNodeInfo> titles = root.findAccessibilityNodeInfosByText(heading);
                 for (AccessibilityNodeInfo node : titles) {
-                    if (node.isVisibleToUser() && "确认生成".contentEquals(node.getText())) title = true;
+                    if (node.isVisibleToUser() && heading.contentEquals(node.getText())) title = true;
                     node.recycle();
                 }
                 if (!title) return false;
-                List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByText("生成");
+                List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByText(label);
                 boolean clicked = false;
                 for (AccessibilityNodeInfo node : buttons) {
-                    if (!clicked && node.isVisibleToUser() && node.isEnabled() && "生成".contentEquals(node.getText()))
+                    if (!clicked && node.isVisibleToUser() && node.isEnabled() && label.contentEquals(node.getText()))
                         clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     node.recycle();
                 }
                 return clicked;
             } finally { root.recycle(); }
-        }, "Expected generation confirmation could not be clicked");
+        }, "Expected confirmation not clickable: " + heading);
+    }
+
+    /** Runs exclusively against the signature-granted fixture, never in the installed main package. */
+    private void verifyRecovery150(Uri input, byte[] original, Uri guard, byte[] untouched) throws Exception {
+        require(HOST.equals(activity.getPackageName()) && (SOURCE + ".transactions").equals(input.getAuthority()),
+                "Only the isolated input may exercise interrupted replacement");
+        SharedPreferences prefs = activity.getPreferences(0);
+        require(!prefs.contains("pendingPdf") && !prefs.contains("pendingJournal") && !prefs.contains("pendingCleanup")
+                && !prefs.contains("currentReplacement"), "Prior trial needs review before the recovery test");
+        String expected = hash(original);
+        for (boolean beforeMove : new boolean[]{false, true}) {
+            ReadSession staged = new ReadSession(activity.getCacheDir());
+            try (FileOutputStream out = new FileOutputStream(staged.source)) {
+                out.write(original); out.getFD().sync();
+            }
+            AtomicReference<File> recorded = new AtomicReference<>();
+            try {
+                staged.pinSource(activity.getFilesDir(), pin -> {
+                    if (!prefs.edit().putString("pendingPdf", input.toString()).putString("pendingName", ".note_test.pdf")
+                            .putString("pendingOriginalHash", expected).putString("pendingBackup", pin.getAbsolutePath()).commit())
+                        throw new java.io.IOException("Test journal was not persisted");
+                    recorded.set(pin);
+                    if (beforeMove) throw new java.io.InterruptedIOException("Simulated termination before private move");
+                });
+                require(!beforeMove, "Move unexpectedly continued after simulated stop");
+            } catch (java.io.InterruptedIOException simulated) {
+                if (!beforeMove) throw simulated;
+            }
+            File pin = recorded.get();
+            require(pin != null && pin.exists() != beforeMove && staged.source.exists() == beforeMove,
+                    "Unexpected internal storage state");
+            staged.retire(false);
+            onMain(() -> invoke(activity, "confirmRecovery", new Class<?>[0]));
+            clickConfirmation("恢复原PDF", "恢复");
+            await(() -> !prefs.contains("pendingPdf") && !(Boolean) field(activity,"busy"), "Recovery did not finish");
+            require(!pin.exists() && !prefs.contains("pendingBackup") && !prefs.contains("pendingJournal")
+                    && input.toString().equals(prefs.getString("pdf", null)), "Recovery retained work data or lost identity");
+            require(java.util.Arrays.equals(original,readSource(input)) && java.util.Arrays.equals(untouched,readSource(guard)),
+                    "Pre-mutation recovery changed the original or its sibling");
+        }
     }
 
     private void assertSavedOutline(File output) throws Exception {
-        try (PDDocument pdf = PDDocument.load(output)) {
-            require(pdf.getNumberOfPages() == 5, "Saved PDF page count changed");
-            require(pdf.getDocumentCatalog().getDocumentOutline() != null, "Saved PDF has no actual outline");
-            PDOutlineItem chapter = pdf.getDocumentCatalog().getDocumentOutline().getFirstChild();
-            require(chapter != null && "Fixture chapter".equals(chapter.getTitle()), "Saved root title changed");
-            PDOutlineItem section = chapter.getFirstChild(), end = chapter.getNextSibling();
-            require(section != null && "Fixture section".equals(section.getTitle()) && section.getNextSibling() == null && section.getFirstChild() == null,
-                    "Saved child hierarchy differs from the imported JSON");
-            require(end != null && "Fixture end".equals(end.getTitle()) && end.getFirstChild() == null && end.getNextSibling() == null,
-                    "Saved root hierarchy contains missing or extra bookmarks");
-            require(pdf.getPages().indexOf(chapter.findDestinationPage(pdf)) == 0
-                            && pdf.getPages().indexOf(section.findDestinationPage(pdf)) == 1
-                            && pdf.getPages().indexOf(end.findDestinationPage(pdf)) == 2,
-                    "Saved bookmark destinations do not point to physical pages 1, 2, 3");
+        try (PDDocument pdf = PDDocument.load(output)) { assertSavedOutline(pdf); }
+    }
+
+    private void assertSavedOutline(PDDocument pdf) throws Exception {
+        require(pdf.getNumberOfPages() == 5, "Saved PDF page count changed");
+        require(pdf.getDocumentCatalog().getDocumentOutline() != null, "Saved PDF has no actual outline");
+        PDOutlineItem chapter = pdf.getDocumentCatalog().getDocumentOutline().getFirstChild();
+        require(chapter != null && "Fixture chapter".equals(chapter.getTitle()), "Saved root title changed");
+        PDOutlineItem section = chapter.getFirstChild(), end = chapter.getNextSibling();
+        require(section != null && "Fixture section".equals(section.getTitle()) && section.getNextSibling() == null && section.getFirstChild() == null,
+                "Saved child hierarchy differs from the imported JSON");
+        require(end != null && "Fixture end".equals(end.getTitle()) && end.getFirstChild() == null && end.getNextSibling() == null,
+                "Saved root hierarchy contains missing or extra bookmarks");
+        require(pdf.getPages().indexOf(chapter.findDestinationPage(pdf)) == 0
+                        && pdf.getPages().indexOf(section.findDestinationPage(pdf)) == 1
+                        && pdf.getPages().indexOf(end.findDestinationPage(pdf)) == 2,
+                "Saved bookmark destinations do not point to physical pages 1, 2, 3");
+    }
+
+    private void requireWorkspace(int expected) throws Exception {
+        require((Integer) field(activity, "screen") == expected, "Unexpected workspace");
+        View[] tabs = (View[]) field(activity, "steps");
+        String[] cards = {"filesCard", "reviewCard", "outputCard"};
+        for (int i = 0; i < tabs.length; i++) {
+            require(tabs[i].isShown() && tabs[i].isSelected() == (expected == i), "Wrong tab selection");
+            require(((View) field(activity, cards[i])).isShown() == (expected == i), "Extra or missing workspace");
         }
+    }
+
+    private void verifyWorkspace() throws Exception {
+        ReviewWorkspace review = (ReviewWorkspace) field(activity, "review");
+        await(() -> field(review, "bitmap") != null && (Integer) field(review, "currentPage") == 1,
+                "Preview did not show the first bookmark");
+        Object first = field(review, "bitmap");
+        onMain(() -> {
+            requireWorkspace(WorkspaceFlow.REVIEW);
+            require(review.snapshotState().selectedSourceIndex == 0, "First bookmark is not selected");
+            View next = (View) field(field(review, "pageControls"), "next");
+            require(next.isEnabled() && next.performClick(), "Manual next page action failed");
+        });
+        await(() -> field(review, "bitmap") != null && (Integer) field(review, "currentPage") == 2,
+                "Did not render a different actual PDF page");
+        onMain(() -> {
+            View target = (View) field(review, "pageContext");
+            require(target.isShown() && target.performClick(), "Return to bookmark target unavailable");
+            require(!target.isShown() && field(review, "bitmap") == first && (Integer) field(review, "currentPage") == 1,
+                    "Returning to the target re-rendered the cached page or lost selection");
+            View[] tabs = (View[]) field(activity, "steps");
+            require(tabs[WorkspaceFlow.SAVE].performClick(), "Save tab unavailable");
+            requireWorkspace(WorkspaceFlow.SAVE);
+            require(!(Boolean) field(activity, "busy") && !(Boolean) field(activity, "readyVerified"),
+                    "Tab navigation triggered document generation");
+            activity.onBackPressed();
+            requireWorkspace(WorkspaceFlow.REVIEW);
+            require(tabs[WorkspaceFlow.FILES].performClick(), "File tab unavailable");
+            requireWorkspace(WorkspaceFlow.FILES);
+            invoke(activity, "inputPath", new Class<?>[]{int.class}, 2);
+            require(((View) field(activity, "pathEditor")).isShown(), "Path input unavailable");
+            activity.onBackPressed();
+            require(!((View) field(activity, "pathEditor")).isShown(), "Back did not close path editing");
+            require(((View) field(activity, "generate")).performClick(), "Could not resume review");
+            requireWorkspace(WorkspaceFlow.REVIEW);
+            require(field(review, "bitmap") == first && field(activity, "readJob") == null,
+                    "Canceling path input caused a document reload");
+        });
     }
 
     private static TaskOutcome.Status statusOf(TaskOutcome outcome, TaskOutcome.Part part) {
@@ -237,7 +560,10 @@ public final class Share142Smoke {
             return result.draft != null && imported.sourceUri.equals(result.draft.jsonUri) && imported.sha256.equals(result.draft.jsonSha256);
         }, "Restart fixture draft was not saved");
         revokeAndCheckWorkingInput(imported);
+        File prior = ((ReadSession) field(activity, "readSession")).source;
+        require(prior.isFile() && prior.length() == pdf.length(), "No working file in the first process");
         require(activity.getSharedPreferences("restart142", 0).edit().putString("id", imported.id)
+                        .putString("previousCache", prior.getAbsolutePath())
                         .putString("source", imported.sourceUri).putString("sha256", imported.sha256).putString("pdf", pdfUri.toString())
                         .putInt("pid", android.os.Process.myPid()).commit(), "Restart expectations were not recorded");
         require(!((CheckBox) field(activity, "confirmed")).isChecked(), "Restart prepare must not mark the directory as confirmed");
@@ -249,6 +575,10 @@ public final class Share142Smoke {
         String id = expected.getString("id", null), source = expected.getString("source", null), sha = expected.getString("sha256", null);
         require(id != null && source != null && sha != null, "Restart prepare record is absent");
         require(expected.getInt("pid", -1) != android.os.Process.myPid(), "Verify ran in the prepare process; a real force-stop/restart is required");
+        File prior = new File(expected.getString("previousCache", ""));
+        require(prior.getParentFile() != null && prior.getParentFile().getParentFile().equals(activity.getCacheDir().getCanonicalFile()),
+                "Unexpected previous working folder");
+        await(() -> !prior.getParentFile().exists(), "Prior process left an unneeded PDF work file");
         Uri sourceUri = Uri.parse(source);
         require(activity.checkUriPermission(sourceUri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 != PackageManager.PERMISSION_GRANTED, "A temporary source grant unexpectedly survived the process restart");
@@ -265,7 +595,7 @@ public final class Share142Smoke {
         require(sha.equals(hash((byte[]) invoke(activity, "readJsonInput", new Class<?>[]{Uri.class}, sourceUri))), "Cold draft restore still depends on a source grant");
         require(!((CheckBox) field(activity, "confirmed")).isChecked(), "Draft restore incorrectly restored write confirmation");
         require(expected.getString("pdf", "").equals(field(activity, "pdfUri").toString()), "Cold draft restore selected a different synthetic PDF");
-        return "PASS: distinct process PID; revoked source remains unreadable; selected working input and v1 draft restored all 3 rows; confirmation remains unchecked";
+        return "PASS: distinct process PID, old work files released; revoked source remains unreadable; selected working input and v1 draft restored all 3 rows; confirmation remains unchecked";
     }
 
     private String run() throws Exception {
@@ -423,8 +753,12 @@ public final class Share142Smoke {
         Choice before = new Choice(); String run = fresh();
         source(run, "slow.json", "share", "SEND", "both", true, false);
         await(() -> (Boolean) field(activity, "shareLoading"), "Slow fixture did not enter share reading");
+        MainActivity.ReadJob recognition = (MainActivity.ReadJob) field(activity, "shareRead");
+        require(recognition != null, "Missing share worker");
         onMain(() -> invoke(activity, "cancelShare", new Class<?>[0]));
         require(!(Boolean) field(activity, "shareLoading"), "Share reading did not cancel immediately");
+        await(() -> recognition.cancelled && recognition.future.isCancelled() && recognition.signal.isCanceled()
+                && field(activity, "shareRead") == null, "Share stream or provider cancellation missing");
         long until = SystemClock.uptimeMillis() + 2300;
         while (SystemClock.uptimeMillis() < until) { SystemClock.sleep(40); instrumentation.waitForIdleSync(); before.verify(); }
         require(field(activity, "workflowDialog") == null, "Canceled background read installed a late confirmation");

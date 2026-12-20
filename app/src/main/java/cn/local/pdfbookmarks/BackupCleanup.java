@@ -104,6 +104,48 @@ public final class BackupCleanup {
         } catch (IOException | RuntimeException failure) { throw cleanupFailure(failure); }
     }
 
+    /** A single freshly committed pair. Interrupted operations resume through removeAll. */
+    static void discardCurrent(Item item, Guard guard) throws IOException {
+        try {
+            if (guard == null || item == null || item.provider == null || item.privateBackup == null) {
+                throw new IOException("缺少本次替换的完整记录");
+            }
+            validDocument(item.output);
+            validDocument(item.backup);
+            if (item.output.name.equals(item.backup.name) || aliases(item.output, item.backup)) {
+                throw new IOException("当前文件与旧件相同，停止清理");
+            }
+            String outputHash = validHash(item.outputHash), originalHash = validHash(item.oldHash);
+            guard.check();
+            requirePrivateBackup(item.privateBackup, originalHash, item.output, item.backup);
+            // Scope the last content reads to the deletion boundary. Never trust a provider's
+            // display name or a hash taken before a possibly slow guard ran.
+            guard.check();
+            verified(item.provider, item.output, outputHash, false);
+            StagedReplacement.Document old = verified(item.provider, item.backup, originalHash, false);
+            unique(item.provider, item.output, false);
+            beforeIo();
+            if (!item.provider.delete(old)) throw new IOException("文件来源未确认移除旧件");
+
+            List<Item> plan = java.util.Collections.singletonList(item);
+            requireExternalAbsent(plan);
+            guard.check();
+            // The provider may have changed the wrong file even when delete() returned true.
+            requirePrivateBackup(item.privateBackup, originalHash, item.output, item.backup);
+            requireExternalAbsent(plan);
+            guard.check();
+            verified(item.provider, item.output, outputHash, false);
+            requireExternalAbsent(plan);
+            beforeIo();
+            if (!item.privateBackup.delete() || item.privateBackup.exists()) {
+                throw new IOException("移除临时恢复文件未得到确认");
+            }
+            guard.check();
+            requireExternalAbsent(plan);
+            verified(item.provider, item.output, outputHash, false);
+        } catch (IOException | RuntimeException failure) { throw cleanupFailure(failure); }
+    }
+
     private static List<Item> snapshot(List<Item> items) throws IOException {
         if (items == null || items.isEmpty()) throw new IOException("没有可核验的旧备份记录");
         return new ArrayList<>(items);

@@ -1,4 +1,5 @@
 """Synthetic PDFs only; never read or copy the user's original PDF into fixtures."""
+import json
 from pathlib import Path
 import sys
 from pypdf import PdfReader, PdfWriter
@@ -38,6 +39,31 @@ def main(directory):
     writer.add_metadata({"/Title": "Fixture metadata retained", "/Author": "Engine test"})
     plain = directory / "plain.pdf"
     save(writer, plain)
+
+    # Blank pages have identical geometry. Their PDF object identities are distinct.
+    long_book = PdfWriter()
+    for _ in range(434):
+        long_book.add_blank_page(612, 792)
+    save(long_book, directory / "long-book.pdf")
+
+    # Equivalent book structure in the two supported formats, with a front-matter offset.
+    # These inputs are independent of the optional original user fixtures.
+    chapters = []
+    desktop = []
+    for chapter in range(7):
+        start = 12 + chapter * 60
+        label = f"示例第{chapter + 1}章"
+        sections = [
+            {"level": 2, "title": f"第{i + 1}节", "page": start + 5 * i, "x": 72, "y": 720}
+            for i in range(9)
+        ]
+        chapters.append({"level": 1, "title": label, "page": start, "children": sections})
+        desktop.append({"title": label, "page": start - 11, "children": [
+            {"title": child["title"], "page": child["page"] - 11} for child in sections
+        ]})
+    for label, doc in (("jasminum", {"info": {"schema": 2}, "outline": chapters}),
+                       ("desktop", {"version": 1, "mapping": {"offset": 11}, "bookmarks": desktop})):
+        (directory / f"example-{label}.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
     existing = clone(plain)
     parent = existing.add_outline_item("原有一级", 1)
@@ -90,7 +116,7 @@ def main(directory):
     first = outline.raw_get("/First")
     first.get_object()[NameObject("/Next")] = first
     save(cycle, directory / "cyclic-outline.pdf")
-    print("Synthetic PDF fixtures generated: 11")
+    print(f"Synthetic PDF fixtures generated: {len(list(directory.glob('*.pdf')))}; two JSON inputs")
 
 
 if __name__ == "__main__":

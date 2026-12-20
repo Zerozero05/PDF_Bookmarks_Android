@@ -22,6 +22,7 @@ public final class ZoomImageView extends ImageView {
     private final ScaleGestureDetector scales;
     private final GestureDetector gestures;
     private Consumer<Float> zoomListener;
+    private int reportedPercent = -1;
     private float lastX, lastY;
     private boolean scaling;
 
@@ -65,14 +66,23 @@ public final class ZoomImageView extends ImageView {
                 (getHeight() - getPaddingTop() - getPaddingBottom()) / 2f)) applyTransform();
     }
 
+    private boolean refining;
+    void setPageBitmap(Bitmap bitmap, boolean samePage) {
+        refining = samePage;
+        try { setImageBitmap(bitmap); }
+        finally { refining = false; }
+    }
+
     @Override public void setImageBitmap(Bitmap bitmap) { super.setImageBitmap(bitmap); updateContent(); }
     @Override public void setImageDrawable(Drawable drawable) { super.setImageDrawable(drawable); updateContent(); }
     private void updateContent() {
         // ImageView may call overridden setters before this subclass is initialized.
         if (geometry == null) return;
         Drawable image = getDrawable();
-        geometry.setContent(image == null ? 0 : Math.max(0, image.getIntrinsicWidth()),
-            image == null ? 0 : Math.max(0, image.getIntrinsicHeight()));
+        int width = image == null ? 0 : Math.max(0, image.getIntrinsicWidth());
+        int height = image == null ? 0 : Math.max(0, image.getIntrinsicHeight());
+        if (refining) geometry.refineContent(width, height);
+        else geometry.setContent(width, height);
         geometry.setViewport(Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight()),
             Math.max(0, getHeight() - getPaddingTop() - getPaddingBottom()));
         applyTransform();
@@ -92,7 +102,11 @@ public final class ZoomImageView extends ImageView {
             imageTransform.postTranslate(geometry.left(), geometry.top());
         }
         setImageMatrix(imageTransform); invalidate();
-        if (zoomListener != null) zoomListener.accept(geometry.zoom());
+        int percent = Math.round(geometry.zoom() * 100);
+        if (zoomListener != null && percent != reportedPercent) {
+            reportedPercent = percent;
+            zoomListener.accept(geometry.zoom());
+        }
     }
 
     private void disallowParent(boolean disallow) { if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(disallow); }

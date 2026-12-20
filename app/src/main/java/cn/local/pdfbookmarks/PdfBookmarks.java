@@ -13,6 +13,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDoc
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,8 +28,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 只读原件，以增量保存生成新副本；调用前须初始化 PDFBoxResourceLoader。 */
@@ -104,8 +107,9 @@ public final class PdfBookmarks {
                 // 增量保存需从 catalog 到新书签树的更新路径；页面对象不做修改。
                 catalog.getCOSObject().setNeedToBeUpdated(true);
                 outline.getCOSObject().setNeedToBeUpdated(true);
-                try (OutputStream stream = Files.newOutputStream(output.toPath(),
-                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                // PDFBox copies the unchanged prefix in 4 KiB chunks, including on large scans.
+                try (OutputStream stream = new BufferedOutputStream(Files.newOutputStream(output.toPath(),
+                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 256 * 1024)) {
                     created = true;
                     document.saveIncremental(stream);
                 }
@@ -136,18 +140,39 @@ public final class PdfBookmarks {
     private static VerifiedOutput verifyOutput(File output, long originalSize, byte[] originalHash) throws IOException {
         long expectedLength = output.length();
         if (expectedLength <= originalSize) throw new IOException("增量保存未保留原 PDF 的完整字节前缀。");
-        MessageDigest prefix = sha256(), complete = sha256();
+        return verifyContent(output, originalSize, originalHash, expectedLength, sha256());
+    }
+
+    private static VerifiedOutput verifyContent(File output, long originalSize, byte[] originalHash,
+                                                long expectedLength, MessageDigest complete) throws IOException {
+        // Snapshot the prefix digest at its exact boundary. Some Android providers cannot
+        // clone a digest, so detect that before reading and feed a second digest in that case.
+        MessageDigest separate = null;
+        try { complete.clone(); }
+        catch (CloneNotSupportedException unsupported) { separate = sha256(); }
+        byte[] prefixHash = null;
         long length = 0;
         try (InputStream input = Files.newInputStream(output.toPath())) {
             byte[] buffer = new byte[64 * 1024];
             for (int count; (count = input.read(buffer)) != -1;) {
-                complete.update(buffer, 0, count);
-                if (length < originalSize) prefix.update(buffer, 0, (int) Math.min(count, originalSize - length));
+                int prefixCount = (int) Math.min(count, Math.max(0L, originalSize - length));
+                if (prefixCount > 0) {
+                    complete.update(buffer, 0, prefixCount);
+                    if (separate != null) separate.update(buffer, 0, prefixCount);
+                    if (length + prefixCount == originalSize) {
+                        try {
+                            prefixHash = (separate != null ? separate : (MessageDigest) complete.clone()).digest();
+                        } catch (CloneNotSupportedException failure) {
+                            throw new IOException("无法核对原 PDF 的完整字节前缀。", failure);
+                        }
+                    }
+                }
+                if (count > prefixCount) complete.update(buffer, prefixCount, count - prefixCount);
                 length += count;
             }
         }
         if (length != expectedLength || output.length() != length) throw new IOException("生成的 PDF 长度在校验时变化。");
-        if (length <= originalSize || !Arrays.equals(originalHash, prefix.digest())) {
+        if (length <= originalSize || !Arrays.equals(originalHash, prefixHash)) {
             throw new IOException("增量保存未保留原 PDF 的完整字节前缀。");
         }
         StringBuilder checksum = new StringBuilder(64);
@@ -208,6 +233,8 @@ public final class PdfBookmarks {
 
     private static PDDocumentOutline buildOutline(PDDocument document, List<TocParser.Row> rows) {
         PDDocumentOutline root = new PDDocumentOutline();
+        // Keep generation's page lookup separate from the independent read-back index.
+        Map<Integer, PDPage> destinations = new HashMap<>();
         List<PDOutlineNode> parents = new ArrayList<>();
         parents.add(root);
         for (TocParser.Row row : rows) {
@@ -215,7 +242,7 @@ public final class PdfBookmarks {
             PDOutlineItem item = new PDOutlineItem();
             item.setTitle(row.title);
             PDPageFitDestination destination = new PDPageFitDestination();
-            destination.setPage(document.getPage(row.pdfPage - 1));
+            destination.setPage(destinations.computeIfAbsent(row.pdfPage, number -> document.getPage(number - 1)));
             item.setDestination(destination);
             item.getCOSObject().setNeedToBeUpdated(true);
             parents.get(row.level - 1).addLast(item);
@@ -234,19 +261,30 @@ public final class PdfBookmarks {
         List<TocParser.Row> rows = new ArrayList<>();
         PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
         if (outline == null || outline.getFirstChild() == null) return rows;
+        // The first destination alone needs just one lookup, even in a very long document.
+        // Create the identity index only for multi-item outlines with local destinations.
+        PDOutlineItem first = outline.getFirstChild();
+        boolean single = first.getNextSibling() == null && first.getFirstChild() == null;
+        IdentityHashMap<COSDictionary, Integer> pageNumbers = null;
         Deque<Pending> pending = new ArrayDeque<>();
-        pending.push(new Pending(outline.getFirstChild(), 1));
+        pending.push(new Pending(first, 1));
         Set<COSDictionary> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         while (!pending.isEmpty()) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("已取消读取书签。");
             Pending current = pending.pop();
             PDOutlineItem item = current.item;
             if (!seen.add(item.getCOSObject())) throw new IOException("PDF 书签树含循环引用。");
             int pageNumber = 0;
+            PDPage page = null;
             try {
-                PDPage page = item.findDestinationPage(document);
-                if (page != null) pageNumber = document.getPages().indexOf(page) + 1;
+                page = item.findDestinationPage(document);
+                if (single && page != null) pageNumber = document.getPages().indexOf(page) + 1;
             } catch (IOException | RuntimeException unresolvedDestination) {
                 // 原书签可包含外链或失效目的地：仍计入已有书签，预览页码显示未知。
+            }
+            if (!single && page != null) {
+                if (pageNumbers == null) pageNumbers = indexPages(document);
+                pageNumber = pageNumbers.getOrDefault(page.getCOSObject(), 0);
             }
             rows.add(new TocParser.Row(current.level, item.getTitle(), null, pageNumber));
             PDOutlineItem sibling = item.getNextSibling();
@@ -255,6 +293,20 @@ public final class PdfBookmarks {
             if (child != null) pending.push(new Pending(child, current.level + 1));
         }
         return rows;
+    }
+
+    // PDPageTree.indexOf walks the tree comparing dictionary identity for every destination.
+    private static IdentityHashMap<COSDictionary, Integer> indexPages(PDDocument document) throws IOException {
+        IdentityHashMap<COSDictionary, Integer> result = new IdentityHashMap<>();
+        int count = 0;
+        for (PDPage page : document.getPages()) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("已取消读取 PDF。");
+            result.putIfAbsent(page.getCOSObject(), ++count);
+        }
+        if (count != document.getNumberOfPages() || result.size() != count) {
+            throw new IOException("PDF 页面树与页数不一致，无法可靠核对书签目标。");
+        }
+        return result;
     }
 
     private static boolean sameRows(List<TocParser.Row> expected, List<TocParser.Row> actual) {

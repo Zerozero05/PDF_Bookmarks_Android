@@ -9,7 +9,7 @@
     <string name="grant_remove">移除授权</string>
     <string name="grant_details">详情</string>
     <string name="grant_actions">位置操作：%1$s</string>
-    <string name="grant_root_hint">点击进入，左滑管理；长按可多选。移除授权不会删除文件。</string>
+    <string name="grant_root_hint">左滑管理，长按可多选。移除授权不会删除文件。</string>
     <string name="grant_unavailable">暂不可读取，可查看详情、重新授权或移除记录。</string>
     <string name="grant_write_only">无读取权限</string>
     <string name="grant_flags">读取：%1$s　写入：%2$s</string>

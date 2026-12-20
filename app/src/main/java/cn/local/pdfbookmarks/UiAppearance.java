@@ -42,21 +42,21 @@ public final class UiAppearance {
         this.textSize=valid(textSize,STANDARD,EXTRA_LARGE)?textSize:STANDARD;
         this.density=valid(density,COMFORTABLE,COMPACT)?density:COMFORTABLE;
         dark=this.mode==DARK||(this.mode==SYSTEM&&systemDark);
-        page=dark?0xff10191b:0xfff4f7f8;
-        surface=dark?0xff19262a:Color.WHITE;
-        surfaceVariant=dark?0xff203135:0xfff6f9f9;
-        text=dark?0xffe7eff0:0xff1d3439;
-        secondaryText=dark?0xffb0c2c6:0xff52676c;
-        accent=dark?0xff7bd6c8:0xff147a70;
-        onAccent=dark?0xff00382f:Color.WHITE;
-        outline=dark?0xff4b636a:0xffccdeda;
+        page=dark?0xff10181f:0xfff2f6f8;
+        surface=dark?0xff19242d:Color.WHITE;
+        surfaceVariant=dark?0xff24343f:0xffeaf1f5;
+        text=dark?0xffe7eff6:0xff182f3b;
+        secondaryText=dark?0xffb2c2cd:0xff495f6f;
+        accent=dark?0xff85dfd1:0xff006c64;
+        onAccent=dark?0xff00342e:Color.WHITE;
+        outline=dark?0xff405562:0xffd5e1e7;
         statusBg=dark?0xff173d37:0xffe8f2ef;
         statusText=dark?0xffb0e8dc:0xff214d44;
         error=dark?0xffffb4ab:0xff9c2e2e;
         errorBg=dark?0xff4b1714:0xffffedea;
-        disabledBackground=dark?0xff2a373b:0xffe4ece9;
-        disabledText=dark?0xffa9babc:0xff52676c;
-        selectedRow=dark?0xff284c46:0xffd8eee8;
+        disabledBackground=dark?0xff293740:0xffe2e9ed;
+        disabledText=dark?0xffa9babc:0xff495f6f;
+        selectedRow=dark?0xff194940:0xffd5f1ea;
     }
 
     /** Pure settings resolution, also usable by host regression tests. */
@@ -167,21 +167,34 @@ public final class UiAppearance {
         };
     }
 
+    RippleDrawable tabBackground(Context context,boolean selected){
+        GradientDrawable base=shape(context,selected?selectedRow:Color.TRANSPARENT,12);
+        GradientDrawable focus=shape(context,selected?selectedRow:surface,12);
+        focus.setStroke(px(context,2),accent);
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused},focus);
+        states.addState(new int[]{},base);
+        return new RippleDrawable(ColorStateList.valueOf((accent&0x00ffffff)|0x25000000),states,
+            shape(context,Color.WHITE,12));
+    }
+
     public void styleButton(Button button,boolean primary){
         Context context=button.getContext();
-        GradientDrawable enabled=shape(context,primary?accent:surface,10);
-        if(!primary)enabled.setStroke(px(context,1),outline);
-        GradientDrawable focused=shape(context,primary?accent:surface,10);
+        int fill=primary?accent:surfaceVariant;
+        GradientDrawable enabled=shape(context,fill,12);
+        GradientDrawable focused=shape(context,fill,12);
         focused.setStroke(px(context,2),primary?onAccent:accent);
         StateListDrawable states=new StateListDrawable();
-        states.addState(new int[]{-android.R.attr.state_enabled},shape(context,disabledBackground,10));
+        states.addState(new int[]{-android.R.attr.state_enabled},shape(context,disabledBackground,12));
         states.addState(new int[]{android.R.attr.state_focused},focused);
         states.addState(new int[]{},enabled);
         button.setBackgroundTintList(null);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf((accent&0x00ffffff)|0x29000000),states,null));
+        int ripple=primary?onAccent:accent;
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf((ripple&0x00ffffff)|0x29000000),states,null));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                 new int[]{disabledText,primary?onAccent:accent}));
-        button.setTextSize(textSp(15));button.setAllCaps(false);button.setMinHeight(px(context,touchDp()));
+        button.setTextSize(textSp(primary?16:15));button.setAllCaps(false);button.setMinHeight(px(context,touchDp()));
+        button.setMinWidth(0);button.setMinimumWidth(0);
         button.setPadding(px(context,spacingDp(12)),px(context,spacingDp(10)),px(context,spacingDp(12)),px(context,spacingDp(10)));
         button.setStateListAnimator(null);
     }

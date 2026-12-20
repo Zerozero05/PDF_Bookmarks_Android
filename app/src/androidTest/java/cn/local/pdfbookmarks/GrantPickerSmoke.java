@@ -43,6 +43,10 @@ public final class GrantPickerSmoke {
 
     /** Run on the instrumentation worker. No positive confirmation or clipboard control is clicked. */
     public static String verify(Instrumentation instrumentation, Activity activity) throws Exception {
+        return verify(instrumentation, activity, true);
+    }
+
+    static String verify(Instrumentation instrumentation, Activity activity, boolean saveScreens) throws Exception {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("GrantPickerSmoke requires worker thread");
         Map<String, Integer> originalGrants = grants(activity);
         Object[] originalInputs = new Object[2];
@@ -77,7 +81,7 @@ public final class GrantPickerSmoke {
                         "Existing exact persisted tree grants produced zero root rows; loading failure cannot be reported as SKIP");
                 report.append("SKIP root swipe/selection/details/removal-confirm/selection-Back: no real visible persisted root; ");
             } else {
-                visualEvidence = visualDirectory(activity);
+                if (saveScreens) visualEvidence = visualDirectory(activity);
                 await(instrumentation, () -> firstRow(picker) != null, "Existing root row did not attach to the dialog");
                 onMain(instrumentation, () -> gesture(picker, firstRow(picker), false));
                 instrumentation.waitForIdleSync();
@@ -99,7 +103,7 @@ public final class GrantPickerSmoke {
                 await(instrumentation, () -> swiped[0].isOpen(), "Actual left swipe did not reveal grant actions");
                 await(instrumentation, () -> fullyOpen(swiped[0]), "Actual left swipe did not settle at its reveal width");
                 File swipeImage = capture(instrumentation, picker, visualEvidence, "left-swipe");
-                report.append("leftSwipeImage=").append(swipeImage).append("; ");
+                report.append("leftSwipeImage=").append(saveScreens ? swipeImage : "in-memory").append("; ");
                 onMain(instrumentation, () -> {
                     require(state(picker).location() == null && selected[0] == 0, "Horizontal swipe navigated or selected a document");
                     back(picker);
@@ -187,7 +191,7 @@ public final class GrantPickerSmoke {
                 });
                 await(instrumentation, () -> allSelectedVisible(picker, roots[0]), "Select-all checkboxes did not finish laying out");
                 File selectedImage = capture(instrumentation, picker, visualEvidence, "all-selected");
-                report.append("allSelectedImage=").append(selectedImage).append("; ");
+                report.append("allSelectedImage=").append(saveScreens ? selectedImage : "in-memory").append("; ");
                 onMain(instrumentation, () -> click((Button) field(picker, "remove"), "Actual selected-grant removal preview"));
                 await(instrumentation, () -> isRemovalConfirmation(activity, child(picker)), "Selected-grant confirmation did not open");
                 onMain(instrumentation, () -> {
@@ -286,6 +290,10 @@ public final class GrantPickerSmoke {
                 frame.set(bitmap);
                 decor.draw(new Canvas(bitmap));
             });
+            if (directory == null) {
+                require(frame.get() != null && !frame.get().isRecycled(), "Missing in-memory picker frame");
+                return null;
+            }
             File image = new File(directory, label + "-" + UUID.randomUUID() + ".png");
             if (!image.createNewFile()) throw new IOException("Refusing to overwrite picker evidence: " + image);
             try (FileOutputStream output = new FileOutputStream(image)) {

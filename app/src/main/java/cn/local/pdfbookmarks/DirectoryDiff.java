@@ -13,6 +13,38 @@ import java.util.function.Function;
 public final class DirectoryDiff {
     private DirectoryDiff() { }
 
+    /** One document's immutable input lists. Never used to authorize a file operation. */
+    static final class Preview {
+        private List<TocParser.Row> original, imported;
+        private Summary result;
+        private boolean exact;
+
+        Summary summary(List<TocParser.Row> before, List<TocParser.Row> after) {
+            if (result == null || original != before || imported != after) {
+                result = compare(before, after);
+                exact = sameRows(before, after);
+                original = before;
+                imported = after;
+            }
+            return result;
+        }
+
+        boolean identical(List<TocParser.Row> before, List<TocParser.Row> after) {
+            summary(before, after);
+            return exact;
+        }
+    }
+
+    /** Sibling order matters for sync, even when the change list is empty. */
+    static boolean sameRows(List<TocParser.Row> actual, List<TocParser.Row> expected) {
+        if (actual.size() != expected.size()) return false;
+        for (int i = 0; i < actual.size(); i++) {
+            TocParser.Row a = actual.get(i), b = expected.get(i);
+            if (a.level != b.level || a.pdfPage != b.pdfPage || !Objects.equals(a.title, b.title)) return false;
+        }
+        return true;
+    }
+
     public enum Kind { ADDED, REMOVED, CHANGED }
 
     public static final class Change {

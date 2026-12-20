@@ -29,6 +29,7 @@ import java.util.UUID;
 
 /** 仅同步已核实的享做主目录；调用方须串行执行，并先请用户保存、完全停止享做。 */
 public final class EnjoyDirectorySync {
+    private static final int CONFIG_LIMIT = 4 * 1024 * 1024;
     private static final String AUTHORITY = "com.android.externalstorage.documents";
     private static final String PENDING = "pending", LAST = "last";
     private static final Gson JSON = new Gson();
@@ -174,9 +175,7 @@ public final class EnjoyDirectorySync {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("无法保存享做原目录备份，未同步目录。");
         String token = UUID.randomUUID().toString();
         File backup = new File(folder, token + ".json");
-        writeNew(backup, prepared.original);
         File candidate = new File(context.getCacheDir(), "enjoy-catalog-" + token + ".json");
-        writeNew(candidate, prepared.plan.json);
         Pending pending = new Pending();
         pending.folder = documents.folder.toString(); pending.pdfName = prepared.pdfName;
         pending.pdfHash = pdfHash; pending.privateBackup = backup.getAbsolutePath();
@@ -196,8 +195,24 @@ public final class EnjoyDirectorySync {
                 return documents.rename(document, name);
             }
         };
-        StagedReplacement.Result result = StagedReplacement.replaceCatalog(guarded, "catalog.json", candidate,
-                digest(prepared.original), journal -> savePending(pending, journal));
+        StagedReplacement.Result result;
+        writeNew(candidate, prepared.plan.json);
+        try {
+            writeNew(backup, prepared.original);
+            try {
+                result = StagedReplacement.replaceCatalog(guarded, "catalog.json", candidate,
+                        digest(prepared.original), journal -> savePending(pending, journal));
+            } catch (IOException | RuntimeException failure) {
+                // Once journaled, recovery owns this file even if an external operation failed.
+                if (pending.journal == null && !hasPending() && !backup.delete()) {
+                    failure.addSuppressed(new IOException("本次临时目录文件仍保留"));
+                }
+                throw failure;
+            }
+        } finally {
+            // Recovery refers only to the journal, external stage and original, never this candidate.
+            if (!candidate.delete() && candidate.exists()) android.util.Log.w("PdfBookmarks", "本次目录缓存未释放");
+        }
         checkedPdf(documents, prepared.pdfName, pdfHash);
         verifySnapshots(documents, prepared.snapshots, true);
         checkedDocument(documents, result.document, result.journal.outputHash);
@@ -209,7 +224,7 @@ public final class EnjoyDirectorySync {
         record.outputHash = result.journal.outputHash; record.backupUri = result.backup.uri;
         record.backupName = result.backup.name; record.originalHash = result.journal.originalHash;
         record.privateBackup = pending.privateBackup;
-        record.discardAfterReplacement = prepared.plan.replacesExisting;
+        record.discardAfterReplacement = cleanup != null;
         record.snapshot = JSON.toJson(record);
         String savedPending = prefs.getString(PENDING, null);
         if (!prefs.edit().putString(LAST, record.snapshot).remove(PENDING).commit()) {
@@ -217,11 +232,13 @@ public final class EnjoyDirectorySync {
             if (savedPending != null) prefs.edit().putString(PENDING, savedPending).commit();
             throw new IOException("享做新目录已核验，但同步记录未保存；备份及恢复记录保留。");
         }
-        if (prepared.plan.replacesExisting) {
+        if (record.discardAfterReplacement) {
             try { cleanup.discard(record); }
             catch (IOException failure) {
                 throw new IOException("享做新目录已替换并核验，但本次旧目录清理未完成：" + failure.getMessage(), failure);
             }
+        }
+        if (prepared.plan.replacesExisting) {
             return "享做目录已保存并核验：用新 " + prepared.plan.totalCount + " 条替换原有 "
                     + prepared.plan.originalCount + " 条，本次旧目录及内部目录恢复副本已删除。请重开享做核对跳转。";
         }
@@ -289,12 +306,12 @@ public final class EnjoyDirectorySync {
         Record record = cleanupRecord(raw, resume);
         File backup = cleanupPrivatePath(record.privateBackup);
         StagedDocuments documents = StagedDocuments.forCatalog(context, Uri.parse(record.folder));
-        verifyCleanupRecord(raw, resume);
+        // The caller verifies the whole plan before the preview and again at the deletion boundaries.
         BackupCleanup.Provider provider = new BackupCleanup.Provider() {
             public List<StagedReplacement.Document> find(String name) throws IOException { return documents.find(name); }
             public InputStream openRead(StagedReplacement.Document document) throws IOException { return documents.openRead(document); }
             public boolean delete(StagedReplacement.Document document) throws IOException {
-                verifyCleanupRecord(raw, resume);
+                cleanupRecord(raw, resume);
                 if (!record.backupName.equals(document.name) || !ownBackup(document.name)) {
                     throw new IOException("禁止删除活动目录或未记录的文件。");
                 }
@@ -316,6 +333,7 @@ public final class EnjoyDirectorySync {
                     }
                 }
                 verifyCleanupRecord(raw, resume);
+                checkedDocument(documents, current, record.originalHash);
                 return DocumentsContract.deleteDocument(context.getContentResolver(), uri);
             }
         };
@@ -329,12 +347,15 @@ public final class EnjoyDirectorySync {
     public void verifyCleanupRecord(String raw, boolean resume) throws IOException {
         Record record = cleanupRecord(raw, resume);
         StagedDocuments documents = StagedDocuments.forCatalog(context, Uri.parse(record.folder));
+        // Read the small active catalog on both sides of the full PDF digest.
+        StagedReplacement.Document catalog = new StagedReplacement.Document(record.outputUri, record.outputName);
+        checkedDocument(documents, catalog, record.outputHash);
         StagedReplacement.Document pdf = checkedPdf(documents, record.pdfName, record.pdfHash);
-        if (!sameDocument(Uri.parse(pdf.uri), pdfUri(record.folder, record.pdfName))) {
+        checkedDocument(documents, catalog, record.outputHash);
+        if (!sameDocument(Uri.parse(pdf.uri), pdfUri(record.folder, record.pdfName))
+                || !pdf.uri.equals(unique(documents, record.pdfName, false).uri)) {
             throw new IOException("PDF 标识变化，未执行清理。");
         }
-        checkedDocument(documents, new StagedReplacement.Document(record.outputUri, record.outputName), record.outputHash);
-        checkedPdf(documents, record.pdfName, record.pdfHash);
         cleanupRecord(raw, resume);
     }
 
@@ -436,9 +457,18 @@ public final class EnjoyDirectorySync {
     private static byte[] snapshot(StagedDocuments documents, String name, boolean optional,
                                    List<Snapshot> snapshots, Map<String,List<StagedReplacement.Document>> entries) throws IOException {
         StagedReplacement.Document document = unique(entries, name, optional);
-        byte[] bytes = document == null ? null : readSmall(documents, document);
-        snapshots.add(new Snapshot(name, document, bytes == null ? null : digest(bytes)));
-        return bytes;
+        // Optional metadata is only compared. The merge only needs the three required inputs.
+        ByteArrayOutputStream content = optional ? null : new ByteArrayOutputStream();
+        String hash = document == null ? null : configDigest(documents, document, content);
+        snapshots.add(new Snapshot(name, document, hash));
+        return content == null ? null : content.toByteArray();
+    }
+
+    private static String configDigest(StagedDocuments documents, StagedReplacement.Document document,
+                                       ByteArrayOutputStream content) throws IOException {
+        try (InputStream input = documents.openRead(document)) {
+            return hash(input, CONFIG_LIMIT, content);
+        }
     }
 
     private static void verifySnapshots(StagedDocuments documents, List<Snapshot> snapshots,
@@ -450,7 +480,7 @@ public final class EnjoyDirectorySync {
             if (skipCatalog && "catalog.json".equals(snapshot.name)) continue;
             StagedReplacement.Document current = unique(entries, snapshot.name, snapshot.uri == null);
             if (snapshot.uri == null ? current != null : current == null || !snapshot.uri.equals(current.uri)
-                    || !snapshot.hash.equals(digest(readSmall(documents, current)))) {
+                    || !snapshot.hash.equals(configDigest(documents, current, null))) {
                 throw new IOException("享做文件在预览后变化，请保存并完全停止享做后重新预览：" + snapshot.name);
             }
         }
@@ -487,18 +517,6 @@ public final class EnjoyDirectorySync {
         if(found==null||found.isEmpty()){if(optional)return null;throw new IOException("享做资源文件不存在："+name);}
         if(found.size()!=1)throw new IOException("享做资源文件同名不唯一："+name);
         return found.get(0);
-    }
-
-    private static byte[] readSmall(StagedDocuments documents, StagedReplacement.Document document) throws IOException {
-        try (InputStream input = documents.openRead(document); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192]; int count;
-            while ((count = input.read(buffer)) != -1) {
-                checkInterrupted();
-                if (out.size() + count > 4 * 1024 * 1024) throw new IOException("享做配置超过4MB，未修改目录。");
-                out.write(buffer, 0, count);
-            }
-            return out.toByteArray();
-        }
     }
 
     private static void writeNew(File file, byte[] bytes) throws IOException {
@@ -582,11 +600,23 @@ public final class EnjoyDirectorySync {
     }
     private static String digest(byte[] bytes) throws IOException { return hash(new java.io.ByteArrayInputStream(bytes)); }
     private static String hash(InputStream input) throws IOException {
+        return hash(input, Long.MAX_VALUE, null);
+    }
+
+    // Fresh provider reads are mandatory. Digest-only passes never retain a second copy of the config.
+    static String hash(InputStream input, long limit, ByteArrayOutputStream content) throws IOException {
         final MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
         byte[] buffer = new byte[64 * 1024]; int count;
-        while ((count = input.read(buffer)) != -1) { checkInterrupted(); digest.update(buffer, 0, count); }
+        long remaining = limit;
+        while ((count = input.read(buffer)) != -1) {
+            checkInterrupted();
+            if (count > remaining) throw new IOException("享做配置超过4MB，未修改目录。");
+            remaining -= count;
+            digest.update(buffer, 0, count);
+            if (content != null) content.write(buffer, 0, count);
+        }
         StringBuilder result = new StringBuilder(64);
         for (byte value : digest.digest()) result.append(Character.forDigit((value >>> 4) & 15, 16)).append(Character.forDigit(value & 15, 16));
         return result.toString();

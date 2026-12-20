@@ -40,6 +40,13 @@ public final class ShareFixtureActivity extends Activity {
             String run = value(request, "run", "run"), name = value(request, "file", "readonly.json");
             String operation = value(request, "operation", "share");
             Log.i("ShareFixture", "control operation=" + operation + " run=" + run + " file=" + name);
+            if ("test-tree".equals(operation)) {
+                Uri tree = TransactionProvider.prepare(this, run);
+                grantUriPermission(TARGET, tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                finish();
+                return;
+            }
             boolean documents = request.getBooleanExtra("document", false);
             Uri document = document(run, name, documents);
             if ("revoke".equals(operation)) {

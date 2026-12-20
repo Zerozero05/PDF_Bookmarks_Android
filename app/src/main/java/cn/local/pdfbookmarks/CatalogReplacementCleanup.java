@@ -23,7 +23,7 @@ public final class CatalogReplacementCleanup {
         BackupCleanup.verifyAll(plan, false);
         saveProgress.run();
         showPlan.run();
-        BackupCleanup.removeAll(plan, false, guard);
+        BackupCleanup.discardCurrent(item, guard);
         finish.run();
     }
 }
