@@ -2,7 +2,9 @@
 
 适用当前PDF＋JSON版。首次交接或续接先读根WORK_CHECKPOINT.md及最新工作交接，再读[现行需求](REQUIREMENTS.md)与VALIDATION.md；不能用旧无障碍工程替代本工程。
 
-## v1.5.0 本地试用维护
+## v1.5.0 正式版维护
+
+2026-12-21 已发布 [v1.5.0（20）](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v1.5.0)。安装包沿用平板验证的原签名及字节。维护从主分支开始。复核实发内容时使用标签对应的提交 `89d605755841bb4e36d764db8772fcac930c4203` 和同版校验清单。见[发行核验](../VALIDATION.md#formal-v150)。
 
 - `WorkspaceFlow` 只决定当前主动作，导航与实际执行分离。存储权限、输入内容、旧目录和恢复状态在执行点再次核对。文件选择器使用 `PickerRequest` 匹配启动编号，勿把迟到的另存结果交给后续任务。
 - `DirectoryViewModel` 的显示行基于只读投影，选中项单独记录。变更过滤、层级或目标时按需失效。`DirectoryDiff.Preview` 的复用依据是不可变列表身份，禁止用于跳过文件回读或覆盖前核验。草稿写入后台串行执行，状态更改依靠修订号隔离。
@@ -14,7 +16,7 @@
 
 ## v1.4.2 分享输入与保存性能维护
 
-1.4.2／code19已正式发布为Latest，Release424770647，保留原程序和五附件字节；公开下载、标签源码及旧版本保持的独立核验已通过，详见[正式记录](../VALIDATION.md#formal-v142-2026-10-27)。[完整记录](../CHANGELOG.md#v1-4-2)与[用法](USER_GUIDE.md#v142-json-输入与保存)同步维护；旧段落保持当时行为，不覆盖本次经确认的默认值。
+v1.4.2（19）发布时为 Latest，Release424770647，保留原程序和五附件字节；公开下载、标签源码及旧版本保持的独立核验已通过，详见[正式记录](../VALIDATION.md#formal-v142-2026-10-27)。[完整记录](../CHANGELOG.md#v1-4-2)与[用法](USER_GUIDE.md#v142-json-输入与保存)同步维护；旧段落保持当时行为，不覆盖本次经确认的默认值。
 
 `JsonInputRef`将源URI／名称／哈希与本工具UUID分开，`JsonInputStore`只管理 `files/imports/json` 对应输入及元数据。确认前实际读取并严格校验4MB／UTF-8／JSON，确认后提交文件对和副本ID，失败、取消与旧回调不覆盖有效选择。InputSelectionCommit核实commit失败后的内存与持久状态，确认原字段恢复后才释放未使用副本，无法确定归属则保留。ReviewDraft v1原14字段及严格解析保持，恢复按源身份和哈希核实副本，不恢复核对许可；副本名称显示不再访问失效源，刷新授权不改变绑定。SecurityException与FileNotFoundException在主提示提供重新分享／Download恢复，详情保留实际原因，不向单文件分享循环请求Android/data。
 

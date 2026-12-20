@@ -1,6 +1,8 @@
 # GitHub 仓库与发布约定
 
-当前正式版为[v1.4.2](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v1.4.2)，用户已明确确认，Release424770647为Latest；标签固定批准候选c4c41facdb0e79a04399732aa6a004c32f3884da，PR #7合并1869e610a8d4680ce9fd2a5084049b5754c7ba16，push／PR／main／tag检查通过。原签名五附件沿用已验字节，公开下载、源码／标签一致性及旧版保持均已独立核验，详见[正式记录](../VALIDATION.md#formal-v142-2026-10-27)。下面首次创建／旧版约定为历史，不移动旧标签或替换旧资产，不扩大实际验收范围。
+当前正式版为 [v1.5.0](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v1.5.0)，发行编号 490215073。标签指向 `89d605755841bb4e36d764db8772fcac930c4203`。使用该标签与对应的五个发行附件复核构建，使用主分支查看最新说明。详见[发行核验](../VALIDATION.md#formal-v150)。
+
+上一版 [v1.4.2](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v1.4.2) 的标签、正文和附件均保留。[历史记录](../VALIDATION.md#formal-v142-2026-10-27)包含其发布与验证依据。下文保留首次建库及早期版本的约定。
 
 用户已于2026-10-09要求新建GitHub仓库并发布，随后报告“我已验收”并授权将v0.1.9改为正式版。项目地址为 [Zerozero05/PDF_Bookmarks_Android](https://github.com/Zerozero05/PDF_Bookmarks_Android)，正式发布页为 [v0.1.9](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v0.1.9)。沿用PC项目命名，不改应用版本、签名、原5附件和历史交付；只更新正式/最新状态及使用说明。最新用户说明见[USER_GUIDE](USER_GUIDE.md)，原标签和源码ZIP保留发布时内容。
 

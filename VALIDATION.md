@@ -1,9 +1,20 @@
 # Android 验证记录
 
 <a id="local-v150"></a>
-## v1.5.0 本地试用 · 2026-12-20
+<a id="formal-v150"></a>
+## v1.5.0 正式发行 · 2026-12-21
 
-基于 v1.4.2 的提交 `d1bb9f9`，包名 `cn.local.pdfbookmarks`，versionCode 20，minSdk 26，targetSdk 35。墨蓝与琥珀图标试用 APK 共 10,767,376 字节，SHA-256 为 `fb27bed0011e17157839f888d5abbc7cb23a0a3558365a32c6151416eea66286`。本轮没有公开发布。
+[v1.5.0](https://github.com/Zerozero05/PDF_Bookmarks_Android/releases/tag/v1.5.0) 于 2026-12-21（北京时间）公开为最新正式版，发行编号 490215073。包名 `cn.local.pdfbookmarks`，versionCode 20，minSdk 26，targetSdk 35。沿用平板已验证的原签名 APK，未重新打包或换签名。
+
+| 发行文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `PDF_Bookmarks_v1.5.0_android.apk` | 10,767,376 | `fb27bed0011e17157839f888d5abbc7cb23a0a3558365a32c6151416eea66286` |
+| `PDF_Bookmarks_v1.5.0_android_source.zip` | 710,930 | `a43e001d8d5ea95fa180b3cf99aff1f79178ec0bc9261aa5dadbddbbc8dcd9b9` |
+
+- [候选提交](https://github.com/Zerozero05/PDF_Bookmarks_Android/commit/89d605755841bb4e36d764db8772fcac930c4203) 来自 v1.4.2 之后的主分支 `d1bb9f9`。[PR #8](https://github.com/Zerozero05/PDF_Bookmarks_Android/pull/8) 的[合并提交](https://github.com/Zerozero05/PDF_Bookmarks_Android/commit/df36a5e3cf6bdf8cb4d4f6138481e140ab2773b1)与候选的文件树相同。注释标签 `d0156680779d57cf14dee45cdfea527f002b58e0` 指向候选。标签及源码压缩包保留当时的试用说明，发布后文档见主分支。
+- [候选分支](https://github.com/Zerozero05/PDF_Bookmarks_Android/actions/runs/50652378726)、[PR](https://github.com/Zerozero05/PDF_Bookmarks_Android/actions/runs/50652427074)、[主分支](https://github.com/Zerozero05/PDF_Bookmarks_Android/actions/runs/50653039467)和[标签](https://github.com/Zerozero05/PDF_Bookmarks_Android/actions/runs/50653076833)检查均通过。候选的首次构建在下载依赖时收到 Maven Central HTTP 429，重试同一提交成功。PR 和标签的原始 XML 均为 424 项通过、3 项缺少旧样本跳过、0 失败和错误。完整 Android Lint 为 0 错误、24 条警告，与 v1.4.2 的 CI 报告类别和数量一致。
+- 草稿及匿名公开下载均核验 APK、源码 ZIP、两份独立校验文件与总清单，5 项大小、字节与服务端摘要一致。公开标签和源码包的 182 个文件按路径及内容逐一核对。11 份许可与应用资源相符。上一正式版 v1.4.2 的标签、正文和 5 个附件未变。
+- 在电脑上将公开的最新发行数据、校验清单和 APK 交给与 v1.4.2 相同的更新解析与文件校验代码。v1.4.2 能识别 v1.5.0，同版或更高版本不重复提示。升级签名与版本信息另用 Android SDK 核对。未在平板端重复走网络下载及系统安装步骤。
 
 ### 已完成的验证
 
@@ -11,7 +22,7 @@
 - 36 个单测套件共 427 项，424 通过，0 失败，0 错误。两项私有享做目录测试和一项真实 Jasminum 测试缺少样本，已按原条件跳过。覆盖步骤导航、选择与取消、旧回调隔离、同目录旧件核验、错误删除时保留内部原件、清理中断、临时文件归属和重开后的缓存回收。新增移动前记录失败、恢复内容变化、路径错配、旧版备份隔离和同页高清切换保持缩放与位置的检查。
 - PDF 引擎宿主场景 28 项全部通过。pypdf 独立重读 7 份输出，检查书签标题、层级、跳转、页面内容和原文件前缀。包含合成的 434 页、70 条 Jasminum 目录，以及用带偏移的桌面 JSON 再次替换。本机使用 Gson 适配测试清单的序列化，APK 与产品代码不依赖此适配。
 - 用两次 434 页、70 条书签的真实生成字节串接同名替换和清理逻辑。内存文件提供者模拟正常完成、删除后丢失回执、旧件内容变化及新件内容变化，共 8 例。故障恢复后逐一核对输出摘要、旁边的无关文件和移除次数，均通过。此检查不写入平板或用户文档。
-- 使用已安装的 SDK 独立 lint 离线检查本次三个模型。主程序 0 错误、10 警告，单测和设备测试各 0 错误、3 警告。警告涉及独立运行时的 Gradle 分析限制、已有路径别名、依赖、清单和资源。AGP 的 `:app:lintDebug` 因缺少离线 lint 31.7.3 组件未完成。
+- 使用已安装的 SDK 独立 lint 离线检查本次三个模型。主程序 0 错误、10 警告，单测和设备测试各 0 错误、3 警告。警告涉及独立运行时的 Gradle 分析限制、已有路径别名、依赖、清单和资源。本地 AGP 的 `:app:lintDebug` 缺少离线 lint 31.7.3 组件，完整检查在 GitHub Actions 上完成。
 - 交互示意页在现有 Edge 下检查 7 组窗口和字号，覆盖明暗主题、窄屏、搜索、取消、回到目标页和保存方式。示意页不操作实际文件。Android 真机结果见[设备记录](docs/DEVICE_ACCEPTANCE.md#device-v150)。
 - MRO-W00（API 31）首轮隔离主机通过启动、重建、横竖屏、外观、文件取消、跨应用分享和强停后恢复。第二轮隔离版（A07）实测同名替换、3 条书签跳转、移动前后中断恢复、相邻文件保留、临时文件清理及重启恢复通过。连续另存的测试预期和全屏同页缩放问题在 A08 修正。
 - 2026-12-21，A08 在同一台平板完成最终复验。隔离主机通过首次默认替换、连续另存、取消后续存、文件位置显示、同页切换高清、快速翻页、同名替换及恢复。合成 PDF 的 3 条书签与页码回读一致，结束后临时 PDF 和页面缓存已释放。跨应用分享 337 项断言通过，强停重启后恢复 3 条未确认的目录。
